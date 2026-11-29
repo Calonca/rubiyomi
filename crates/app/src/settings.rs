@@ -7,13 +7,14 @@ use std::rc::Rc;
 use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
 use rubiyomi_core::dict::jmdict;
+use rubiyomi_core::jiten::JitenClient;
 use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::platform::Platform;
 use rubiyomi_core::settings::{Parser, ReviewSource, Settings};
 
 use crate::app::{Shared, shared};
 use crate::reviews::{self, Status};
-use crate::reviews_form::{ReviewsForm, ask, jpdb_key_field};
+use crate::reviews_form::{ReviewsForm, ask, jiten_key_field, jpdb_key_field};
 use crate::ui::{self, c, glyph, scheme};
 
 const PRIVACY: &str = "https://github.com/Calonca/rubiyomi/blob/main/PRIVACY.md";
@@ -84,10 +85,16 @@ fn main(to: Signal<Page>, shared: &Shared) -> AnyElement {
         .child(ui::section_header("Words"))
         .child(item(glyph::DICTIONARY, "Dictionary", "JMdict, English, on this device", to, Page::Dictionary { from_about: false }))
         .child(dynamic(move || {
-            let detail = match (settings.with(|s| s.parser), settings.with(|s| !s.jpdb_key.trim().is_empty())) {
-                (Parser::Device, _) => "On this device",
-                (Parser::Jpdb, true) => "jpdb.io",
-                (Parser::Jpdb, false) => "jpdb.io: needs a key, on this device until then",
+            let detail = match (
+                settings.with(|s| s.parser),
+                settings.with(|s| !s.jpdb_key.trim().is_empty()),
+                settings.with(|s| !s.jiten_key.trim().is_empty()),
+            ) {
+                (Parser::Device, _, _) => "On this device",
+                (Parser::Jpdb, true, _) => "jpdb.io",
+                (Parser::Jpdb, false, _) => "jpdb.io: needs a key, on this device until then",
+                (Parser::Jiten, _, true) => "jiten.moe",
+                (Parser::Jiten, _, false) => "jiten.moe: needs a key, on this device until then",
             };
             item(glyph::SEGMENT, "Parsing", detail, to, Page::Parsing).into_element()
         }))
@@ -134,13 +141,13 @@ fn updates_item(_: Signal<Page>) -> Option<AnyElement> {
 fn parsing(shared: &Shared) -> AnyElement {
     let settings = shared.settings;
     let parser = computed(move || settings.with(|s| s.parser));
-    let (chooser, section) = (shared.clone(), shared.clone());
+    let (chooser, jpdb_section, jiten_section) = (shared.clone(), shared.clone(), shared.clone());
     view()
         .child(ui::hint("Who finds the words in the text, and their readings and meanings when you tap one."))
         .child(ui::segmented(
             None,
-            &["On this device", "jpdb.io"],
-            &[Parser::Device, Parser::Jpdb],
+            &["On this device", "jpdb.io", "jiten.moe"],
+            &[Parser::Device, Parser::Jpdb, Parser::Jiten],
             move || parser.get(),
             move |v| {
                 let mut changed = settings.get_untracked();
@@ -152,7 +159,8 @@ fn parsing(shared: &Shared) -> AnyElement {
             Parser::Device => {
                 ui::hint("Found with lindera and the JMdict dictionary. Nothing leaves the device, and it works offline.").into_element()
             }
-            Parser::Jpdb => jpdb_parsing(&section),
+            Parser::Jpdb => jpdb_parsing(&jpdb_section),
+            Parser::Jiten => jiten_parsing(&jiten_section),
         }))
         .into_element()
 }
@@ -212,6 +220,67 @@ fn jpdb_parsing(shared: &Shared) -> AnyElement {
             match answer.get() {
                 None => ui::hint("Asking jpdb.io\u{2026}").into_element(),
                 Some(Ok(())) => ui::hint("jpdb.io takes the key.").into_element(),
+                Some(Err(e)) => ui::retry(format!("{e}. Until it's fixed, the words are found on the device."), tries),
+            }
+        }))
+        .into_element()
+}
+
+// The key is the reviews' too, which then sync with it.
+fn save_jiten_key(shared: &Shared, key: &str) {
+    if shared.settings.with_untracked(|s| s.jiten_key == key) {
+        return;
+    }
+    let mut changed = shared.settings.get_untracked();
+    changed.jiten_key = key.to_owned();
+    if changed.reviews == ReviewSource::Jiten {
+        reviews::apply(shared, changed);
+    } else {
+        reviews::apply_parsing(shared, changed);
+    }
+}
+
+fn jiten_parsing(shared: &Shared) -> AnyElement {
+    let start = shared.settings.with_untracked(|s| s.jiten_key.clone());
+    let (saved, tries) = (signal(start.trim().to_owned()), signal(0u32));
+    let answer = signal_with(None, SignalEquals::Never);
+    ask(
+        move || {
+            let key = saved.get();
+            (!key.is_empty()).then(|| (key, tries.get()))
+        },
+        |(key, _)| {
+            let client = JitenClient::new(key);
+            Box::new(move || client.parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()))
+        },
+        answer,
+    );
+    // Going back from the field may not take the focus from it first.
+    let typed = Rc::new(RefCell::new(start.clone()));
+    {
+        let (shared, typed) = (shared.clone(), typed.clone());
+        cleanup(move || save_jiten_key(&shared, typed.borrow().trim()));
+    }
+    let commit = {
+        let shared = shared.clone();
+        move |key: String| {
+            save_jiten_key(&shared, &key);
+            saved.set(key);
+        }
+    };
+    view()
+        .child(ui::hint(
+            "Split the way jiten.moe's own reader splits them. The text of each chapter is sent to jiten.moe once, when you \
+             first open it, and its words are kept on the device. Offline, they are found on the device.",
+        ))
+        .child(jiten_key_field(shared.platform.clone(), start, move |v| *typed.borrow_mut() = v, commit))
+        .child(dynamic(move || {
+            if saved.with(|k| k.is_empty()) {
+                return ui::hint("Until there's a key, the words are found on the device.").into_element();
+            }
+            match answer.get() {
+                None => ui::hint("Asking jiten.moe\u{2026}").into_element(),
+                Some(Ok(())) => ui::hint("jiten.moe takes the key.").into_element(),
                 Some(Err(e)) => ui::retry(format!("{e}. Until it's fixed, the words are found on the device."), tries),
             }
         }))

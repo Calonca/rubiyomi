@@ -9,6 +9,7 @@ pub mod furigana;
 pub mod grade;
 pub mod history;
 pub mod http;
+pub mod jiten;
 pub mod jpdb;
 pub mod kana;
 pub mod library;

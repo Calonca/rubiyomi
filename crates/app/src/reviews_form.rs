@@ -9,6 +9,7 @@ use nsh_core::prelude::*;
 use rubiyomi_core::grade::anki::connect::{AnkiConnect, DEFAULT_URL};
 use rubiyomi_core::grade::anki::{AnkiMapping, InDeck, guess_roles, inspect};
 use rubiyomi_core::http;
+use rubiyomi_core::jiten::JitenClient;
 use rubiyomi_core::jpdb::{Deck, JpdbClient};
 use rubiyomi_core::platform::Platform;
 use rubiyomi_core::settings::{ReviewSource, Settings};
@@ -61,6 +62,9 @@ pub struct ReviewsForm {
     jpdb_key: Signal<String>,
     decks: Signal<Option<Result<Vec<Deck>, String>>>,
     decks_tries: Signal<u32>,
+    jiten_key: Signal<String>,
+    jiten_ok: Signal<Option<Result<(), String>>>,
+    jiten_tries: Signal<u32>,
     token: Signal<String>,
     signed_in: Signal<Option<Result<String, String>>>,
     anki_address: Signal<(String, String)>,
@@ -74,12 +78,15 @@ pub struct ReviewsForm {
 impl ReviewsForm {
     pub fn new(shared: &Shared) -> Self {
         let settings = shared.settings.get_untracked();
-        let (jpdb_key, token) = (signal(settings.jpdb_key.trim().to_owned()), signal(settings.wanikani_token.trim().to_owned()));
+        let jpdb_key = signal(settings.jpdb_key.trim().to_owned());
+        let jiten_key = signal(settings.jiten_key.trim().to_owned());
+        let token = signal(settings.wanikani_token.trim().to_owned());
         let anki_address = signal((settings.anki_url.trim().to_owned(), settings.anki_key.trim().to_owned()));
         let draft = signal(settings);
         let source = computed(move || draft.with(|d| d.reviews));
         let mapping = computed(move || draft.with(|d| d.anki.clone()));
         let (decks, decks_tries) = (signal_with(None, SignalEquals::Never), signal(0));
+        let (jiten_ok, jiten_tries) = (signal_with(None, SignalEquals::Never), signal(0));
         let signed_in = signal_with(None, SignalEquals::Never);
         let (anki, anki_tries) = (signal_with(None, SignalEquals::Never), signal(0));
         let inspected = signal_with(None, SignalEquals::Never);
@@ -97,6 +104,17 @@ impl ReviewsForm {
                 Box::new(move || client.decks().map_err(|e| e.to_string()))
             },
             decks,
+        );
+        ask(
+            move || {
+                let key = jiten_key.get();
+                (source.get() == ReviewSource::Jiten && !key.is_empty()).then(|| (key, jiten_tries.get()))
+            },
+            |(key, _)| {
+                let client = JitenClient::new(key);
+                Box::new(move || client.parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()))
+            },
+            jiten_ok,
         );
         ask(
             move || {
@@ -215,6 +233,9 @@ impl ReviewsForm {
             jpdb_key,
             decks,
             decks_tries,
+            jiten_key,
+            jiten_ok,
+            jiten_tries,
             token,
             signed_in,
             anki_address,
@@ -231,8 +252,8 @@ impl ReviewsForm {
             .child(ui::hint("Words on the page take the colour of their card, and the word popup can add or grade them. Looking words up stays on this device."))
             .child(ui::segmented(
                 None,
-                &["None", "jpdb.io", "Anki", "WaniKani"],
-                &[ReviewSource::None, ReviewSource::Jpdb, ReviewSource::Anki, ReviewSource::WaniKani],
+                &["None", "jpdb.io", "Anki", "WaniKani", "jiten.moe"],
+                &[ReviewSource::None, ReviewSource::Jpdb, ReviewSource::Anki, ReviewSource::WaniKani, ReviewSource::Jiten],
                 move || source.get(),
                 move |v| draft.update(|d| d.reviews = v),
             ))
@@ -241,6 +262,7 @@ impl ReviewsForm {
                 ReviewSource::Jpdb => form.jpdb(),
                 ReviewSource::Anki => form.anki(),
                 ReviewSource::WaniKani => form.wanikani(),
+                ReviewSource::Jiten => form.jiten(),
             }))
             .into_element()
     }
@@ -300,6 +322,27 @@ impl ReviewsForm {
                 }
             }))
             .child(ui::hint("Your decks are synced when the app starts, so pages are coloured offline too. Grades and new cards go to jpdb.io straight away; nothing is queued while offline."))
+            .into_element()
+    }
+
+    fn jiten(&self) -> AnyElement {
+        let (draft, committed, answer, tries) = (self.draft, self.jiten_key, self.jiten_ok, self.jiten_tries);
+        let start = draft.with_untracked(|d| d.jiten_key.clone());
+        view()
+            .child(jiten_key_field(self.platform.clone(), start, move |v| draft.update(|d| d.jiten_key = v), move |v| committed.set(v)))
+            .child(dynamic(move || {
+                if committed.get().is_empty() {
+                    return view().into_element();
+                }
+                match answer.get() {
+                    None => ui::hint("Asking jiten.moe\u{2026}").into_element(),
+                    Some(Ok(())) => ui::hint("jiten.moe takes the key.").into_element(),
+                    Some(Err(e)) => ui::retry(e, tries),
+                }
+            }))
+            .child(ui::hint(
+                "Your cards are synced when the app starts, so pages are coloured offline too. Grades and new cards go to jiten.moe straight away; nothing is queued while offline.",
+            ))
             .into_element()
     }
 
@@ -687,6 +730,29 @@ pub fn jpdb_key_field(
             before: "Copy it from the bottom of ",
             link: "jpdb.io's settings page",
             url: "https://jpdb.io/settings",
+            after: ". It is kept in the system's keyring, never in Rubiyomi's files.",
+            clear: "Clear key",
+        },
+        platform,
+        start,
+        typing,
+        commit,
+    )
+}
+
+// The jiten.moe key, with where to find it.
+pub fn jiten_key_field(
+    platform: Arc<NshPlatform>,
+    start: String,
+    typing: impl Fn(String) + 'static,
+    commit: impl Fn(String) + 'static,
+) -> AnyElement {
+    token_field(
+        TokenField {
+            label: "API key",
+            before: "Make one in ",
+            link: "jiten.moe's settings",
+            url: "https://jiten.moe/settings",
             after: ". It is kept in the system's keyring, never in Rubiyomi's files.",
             clear: "Clear key",
         },

@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn every_listed_state_can_be_the_one_shown() {
-        assert_eq!(STATES.len(), 12);
+        assert_eq!(STATES.len(), 13);
         for state in STATES {
             assert_eq!(CardState::primary_of(&[*state]), *state);
             assert_eq!(CardState::from_wire(state.wire()), *state);

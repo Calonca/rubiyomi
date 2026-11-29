@@ -12,7 +12,7 @@ use std::time::Instant;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use rubiyomi_core::cards::CardState;
-use rubiyomi_core::finder::{Finder, Word, jpdb_words_tag};
+use rubiyomi_core::finder::{Finder, Word};
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::history::Place;
 use rubiyomi_core::platform::Platform;
@@ -347,9 +347,10 @@ impl ReaderState {
         let block_start = chapter.block_start(block);
         let local = offset.saturating_sub(block_start);
         let index = self.index.get_untracked();
-        let parsed = self.shared.parser.get_untracked().and_then(|_| {
+        let parsed = self.shared.parser.get_untracked().and_then(|p| {
+            let tag = p.words_tag();
             let colours =
-                self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(&*jpdb_words_tag()))?;
+                self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(tag.as_str()))?;
             let w = colours.word_at(offset).filter(|w| w.start >= block_start)?;
             Some(Word { start: w.start - block_start, ..w.clone() })
         });

@@ -10,10 +10,9 @@ use nsh_core::prelude::*;
 #[cfg(feature = "dev-hooks")]
 use rubiyomi_core::cards::CardState;
 use rubiyomi_core::dict::{DictState, DictStore};
-use rubiyomi_core::finder::Finder;
+use rubiyomi_core::finder::{Finder, ParserClient};
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::history::History;
-use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::library::{BookId, Library};
 use rubiyomi_core::platform::{Platform, PlatformEvent};
 #[cfg(feature = "dev-hooks")]
@@ -49,7 +48,7 @@ pub struct Shared {
     pub history: Rc<RefCell<History>>,
     pub stats: Rc<RefCell<Stats>>,
     pub grader: Signal<Option<Arc<dyn Grader>>>,
-    pub parser: Signal<Option<Arc<JpdbClient>>>,
+    pub parser: Signal<Option<Arc<ParserClient>>>,
     pub reviews: Reviews,
 }
 

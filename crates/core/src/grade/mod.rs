@@ -2,6 +2,7 @@
 // Copyright (C) 2026 Alessandro La Conca
 
 pub mod anki;
+pub mod jiten;
 pub mod jpdb;
 pub mod wanikani;
 
