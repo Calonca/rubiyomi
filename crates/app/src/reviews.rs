@@ -5,12 +5,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
+use rubiyomi_core::finder::ParserClient;
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::grade::anki::connect::AnkiConnect;
 use rubiyomi_core::grade::anki::{AnkiBackend, AnkiGrader};
+use rubiyomi_core::grade::jiten::JitenGrader;
 use rubiyomi_core::grade::jpdb::JpdbGrader;
 use rubiyomi_core::grade::wanikani::WaniKaniGrader;
 use rubiyomi_core::http;
+use rubiyomi_core::jiten::JitenClient;
 use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::platform::Platform;
 use rubiyomi_core::settings::{Parser, ReviewSource, Settings};
@@ -77,6 +80,7 @@ fn summary(source: ReviewSource, status: &Status, noted: bool, progress: (usize,
         ReviewSource::Jpdb => "jpdb.io",
         ReviewSource::Anki => "Anki",
         ReviewSource::WaniKani => "WaniKani",
+        ReviewSource::Jiten => "jiten.moe",
     };
     match status {
         Status::Off => format!("{name}: not set up"),
@@ -91,9 +95,19 @@ pub fn anki_backend(platform: &dyn Platform, settings: &Settings) -> Box<dyn Ank
     platform.anki_droid().unwrap_or_else(|| Box::new(AnkiConnect::new(&settings.anki_url, &settings.anki_key, http::transport())))
 }
 
-pub fn parser_for(settings: &Settings) -> Option<Arc<JpdbClient>> {
-    let key = settings.jpdb_key.trim();
-    (settings.parser == Parser::Jpdb && !key.is_empty()).then(|| Arc::new(JpdbClient::new(key)))
+pub fn parser_for(settings: &Settings) -> Option<Arc<ParserClient>> {
+    let client = match settings.parser {
+        Parser::Jpdb => {
+            let key = settings.jpdb_key.trim();
+            (!key.is_empty()).then(|| ParserClient::Jpdb(Arc::new(JpdbClient::new(key))))
+        }
+        Parser::Jiten => {
+            let key = settings.jiten_key.trim();
+            (!key.is_empty()).then(|| ParserClient::Jiten(Arc::new(JitenClient::new(key))))
+        }
+        Parser::Device => None,
+    };
+    client.map(Arc::new)
 }
 
 pub fn grader_for(platform: &dyn Platform, settings: &Settings) -> Option<Arc<dyn Grader>> {
@@ -107,6 +121,8 @@ pub fn grader_for(platform: &dyn Platform, settings: &Settings) -> Option<Arc<dy
         ReviewSource::Anki => Some(Arc::new(AnkiGrader::new(anki_backend(platform, settings), settings.anki.clone()).saved_in(&dir))),
         ReviewSource::WaniKani if settings.wanikani_token.trim().is_empty() => None,
         ReviewSource::WaniKani => Some(Arc::new(WaniKaniGrader::new(WaniKaniClient::new(&settings.wanikani_token), &dir))),
+        ReviewSource::Jiten if settings.jiten_key.trim().is_empty() => None,
+        ReviewSource::Jiten => Some(Arc::new(JitenGrader::new(JitenClient::new(&settings.jiten_key), &dir))),
     }
 }
 
@@ -115,7 +131,7 @@ pub fn grader_for(platform: &dyn Platform, settings: &Settings) -> Option<Arc<dy
 fn store(platform: &dyn Platform, settings: &Settings) -> Option<String> {
     let e = settings.save(platform).err()?;
     log::warn!("saving settings: {e}");
-    let keys = [&settings.jpdb_key, &settings.anki_key, &settings.wanikani_token];
+    let keys = [&settings.jpdb_key, &settings.jiten_key, &settings.anki_key, &settings.wanikani_token];
     keys.iter()
         .any(|k| !k.trim().is_empty())
         .then(|| format!("The key couldn't be stored safely, so it will be asked again next time: {e}"))

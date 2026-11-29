@@ -80,6 +80,16 @@ pub fn transport() -> Arc<dyn Transport> {
     .clone()
 }
 
+// A query value, percent-encoded.
+pub fn query(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 pub use mock::Mock;
 

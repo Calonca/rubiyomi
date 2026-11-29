@@ -5,11 +5,11 @@ Rust reader for Japanese books, on native views through NSH: Linux (GTK 4), Wind
 ## Layout
 
 - `crates/core` — no UI, no JNI: EPUB, library store, layout, dictionaries
-  (JMdict index, unpacking), word finder (lindera), furigana, reviews (jpdb.io and
-  AnkiConnect clients, graders, card states), settings, platform trait,
-  colour schemes. HTTP goes through `http::Transport`, so tests answer with
-  hand-written JSON. Unit tests live next to the code; test EPUBs are built in
-  code (`testing.rs`).
+  (JMdict index, unpacking), word finder (lindera), furigana, reviews (jpdb.io,
+  jiten.moe and AnkiConnect clients, graders, card states), settings, platform
+  trait, colour schemes. HTTP goes through `http::Transport`, so tests answer
+  with hand-written JSON. Unit tests live next to the code; test EPUBs are
+  built in code (`testing.rs`).
 - `crates/app` — the app, on NSH (native-shell, from crates.io). Desktop
   is feature `desktop` (GTK 4 on Linux), Android a cdylib with Java glue in
   `crates/app/android/` (`Bridge`, `AnkiDroidBridge` for AnkiDroid, `Secrets` keeping keys

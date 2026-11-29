@@ -32,6 +32,35 @@ pub fn jpdb_words_tag() -> String {
     format!("jpdb-{}-{WORDS_FORMAT}", crate::library::EXTRACT_VERSION)
 }
 
+// Words found by jiten.moe, which keeps them with their meanings. The 2 marks the move to the
+// reader's parser, whose words carry their dictionary form and reading index.
+pub fn jiten_words_tag() -> String {
+    format!("jiten2-{}-{WORDS_FORMAT}", crate::library::EXTRACT_VERSION)
+}
+
+// Who parses the text on a server: jpdb.io or jiten.moe.
+#[derive(Clone)]
+pub enum ParserClient {
+    Jpdb(std::sync::Arc<crate::jpdb::JpdbClient>),
+    Jiten(std::sync::Arc<crate::jiten::JitenClient>),
+}
+
+impl ParserClient {
+    pub fn chapter_words(&self, chapter: &crate::text::Chapter) -> Result<Vec<Word>, String> {
+        match self {
+            ParserClient::Jpdb(c) => c.chapter_words(chapter).map_err(|e| e.to_string()),
+            ParserClient::Jiten(c) => c.chapter_words(chapter).map_err(|e| e.to_string()),
+        }
+    }
+
+    pub fn words_tag(&self) -> String {
+        match self {
+            ParserClient::Jpdb(_) => jpdb_words_tag(),
+            ParserClient::Jiten(_) => jiten_words_tag(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Word {
@@ -43,6 +72,10 @@ pub struct Word {
     // JMdict's part-of-speech tags, such as v5r or adj-i.
     pub pos: Vec<String>,
     pub jmdict_id: Option<u32>,
+    // The reading of the JMdict entry the parser matched, as jiten.moe counts them (0 is the
+    // main form); None when the finder or another parser found the word.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading_index: Option<u32>,
     // Readings over the kanji of the word as the text has it, at chars into it, when the parser
     // gave them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
