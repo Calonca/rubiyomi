@@ -52,7 +52,8 @@ pub fn full_colour(state: CardState, dark: bool) -> Option<Color> {
         CardState::Locked => [0x5e35b1, 0x9b8ec4],
         CardState::Redundant => [0x78909c, 0x7f8896],
         CardState::Suspended => [0x90a4ae, 0x6d737d],
-        CardState::Blacklisted => [0xb0bec5, 0x585e68],
+        // Read like known words: nothing to study in them.
+        CardState::Blacklisted => [0x2e7d32, 0x69c67a],
         CardState::Unknown => return None,
     }[dark as usize];
     Some(Color::from_rgb(v))
@@ -393,6 +394,13 @@ mod tests {
     fn unknown_words_have_no_colour() {
         assert_eq!(full_colour(CardState::Unknown, false), None);
         assert!(full_colour(CardState::Known, true).is_some());
+    }
+
+    #[test]
+    fn blacklisted_words_look_known() {
+        for dark in [false, true] {
+            assert_eq!(full_colour(CardState::Blacklisted, dark), full_colour(CardState::Known, dark));
+        }
     }
 
     #[test]
