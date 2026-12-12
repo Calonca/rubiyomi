@@ -148,6 +148,11 @@ impl Grader for JitenGrader {
         None
     }
 
+    // jiten.moe has no decks: a word added is a card.
+    fn can_add(&self) -> bool {
+        true
+    }
+
     fn sync(&self, progress: &dyn Fn(usize, usize)) -> Result<(), GradeError> {
         progress(0, 1);
         let cards = self.client.cards()?;

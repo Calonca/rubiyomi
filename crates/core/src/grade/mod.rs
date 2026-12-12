@@ -50,6 +50,11 @@ pub trait Grader: Send + Sync {
     // The deck new words go into, by name, once one is chosen.
     fn deck_name(&self) -> Option<String>;
 
+    // Whether a word can be added: into the chosen deck, or where the service keeps its cards.
+    fn can_add(&self) -> bool {
+        self.deck_name().is_some()
+    }
+
     fn actions(&self) -> &'static [&'static str] {
         &[]
     }
