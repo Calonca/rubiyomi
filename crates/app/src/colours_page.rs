@@ -14,13 +14,12 @@ use crate::ui::{self, Ripples, c, glyph, page_scheme, scheme};
 
 // The custom grid, for a light page and for a dark one: a page can change between the two, so
 // a choice is stored as its pair, and both of a pair read on every page theme.
-pub const SWATCHES: [[u32; 2]; 16] = [
+pub const SWATCHES: [[u32; 2]; 15] = [
     [0xc62828, 0xe06c6c],
     [0xb35309, 0xef9a55],
     [0x9a6a00, 0xe7b95a],
     [0x5f7a00, 0xb5d65a],
-    [0x37953c, 0x7ec87f],
-    [0x1b5e20, 0x43a047],
+    [0x2e7d32, 0x69c67a],
     [0x00695c, 0x4db6ac],
     [0x00788c, 0x4fc3d9],
     [0x1565c0, 0x6ba8e8],

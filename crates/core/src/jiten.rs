@@ -13,7 +13,7 @@ const BASE: &str = "https://api.jiten.moe/api/";
 
 // jiten.moe's word ids are JMdict's.
 pub fn vocabulary_url(word: &crate::finder::Word) -> Option<String> {
-    Some(format!("https://jiten.moe/vocabulary/{}/0", word.jmdict_id?))
+    Some(format!("https://jiten.moe/vocabulary/{}/{}", word.jmdict_id?, word.reading_index.unwrap_or_default()))
 }
 
 const MINIMUM_GAP: Duration = Duration::from_millis(100);
@@ -154,9 +154,10 @@ impl JitenClient {
                     }
                     return serde_json::from_str::<Value>(&answer.body).map_err(|_| JitenError::Api("the answer wasn't JSON".into()));
                 }
+                // Parsing has a budget of characters a minute, so the wait can be most of one.
                 429 if !retried => {
                     retried = true;
-                    std::thread::sleep(Duration::from_secs(answer.retry_after.unwrap_or(2).clamp(1, 10)));
+                    std::thread::sleep(Duration::from_secs(answer.retry_after.unwrap_or(2).clamp(1, 60)));
                 }
                 429 => return Err(JitenError::RateLimited),
                 status => return Err(api_error(status, &answer.body)),
@@ -172,6 +173,11 @@ impl JitenClient {
         self.send(true, path, Value::Null)
     }
 
+    // Whether jiten.moe takes the key, without spending the parsing budget.
+    pub fn check(&self) -> Result<(), JitenError> {
+        self.post("reader/ping", json!({})).map(|_| ())
+    }
+
     // Words found in a text, with their dictionary form when jiten.moe knows it. Splits as the
     // text has it; a gap (punctuation, what isn't a word) carries no word id.
     pub fn parse(&self, text: &str) -> Result<Vec<Parsed>, JitenError> {
@@ -179,7 +185,11 @@ impl JitenClient {
         let words = found.pop().unwrap_or_default();
         Ok(words
             .into_iter()
-            .map(|w| Parsed { word_id: w.jmdict_id.unwrap_or_default(), text: w.spelling, reading_index: w.reading_index.unwrap_or_default() })
+            .map(|w| Parsed {
+                word_id: w.jmdict_id.unwrap_or_default(),
+                text: w.spelling,
+                reading_index: w.reading_index.unwrap_or_default(),
+            })
             .collect())
     }
 
@@ -221,7 +231,12 @@ impl JitenClient {
                             start,
                             len,
                             spelling,
-                            reading: v.and_then(|v| v.get("reading")).and_then(Value::as_str).map(ruby_reading).unwrap_or_default().to_owned(),
+                            reading: v
+                                .and_then(|v| v.get("reading"))
+                                .and_then(Value::as_str)
+                                .map(ruby_reading)
+                                .unwrap_or_default()
+                                .to_owned(),
                             meanings: v.map(meanings).unwrap_or_default(),
                             pos: v
                                 .and_then(|v| v.get("partsOfSpeech"))
@@ -241,7 +256,7 @@ impl JitenClient {
     }
 
     // A chapter's words at chapter offsets, its blocks sent a few thousand chars at a time
-    // (jiten.moe takes 81000 chars a call; smaller batches keep a refusal cheap).
+    // (jiten.moe takes 81000 chars a call; smaller batches keep a retry cheap).
     pub fn chapter_words(&self, chapter: &crate::text::Chapter) -> Result<Vec<crate::finder::Word>, JitenError> {
         const BATCH: usize = 20000;
         let mut all = Vec::new();
@@ -263,7 +278,7 @@ impl JitenClient {
         Ok(all)
     }
 
-    // jiten.moe doesn't say how much text it takes, so what it finds too long goes again in halves.
+    // A block longer than jiten.moe takes goes again in halves.
     fn words_of(&self, texts: &[(String, usize)], all: &mut Vec<crate::finder::Word>) -> Result<(), JitenError> {
         let plain: Vec<String> = texts.iter().map(|(t, _)| t.clone()).collect();
         match self.parse_words(&plain) {
@@ -292,25 +307,22 @@ impl JitenClient {
         }
     }
 
-    // Every card of the user: which words are known, and their state.
+    // Every card of the user, with its state.
     pub fn cards(&self) -> Result<Vec<Vocabulary>, JitenError> {
         let json = self.get("user/vocabulary/cards")?;
+        let now = chrono::Utc::now();
         Ok(json
             .as_array()
             .map(|l| {
                 l.iter()
                     .filter_map(|c| {
+                        let due = c.get("due").and_then(Value::as_str).and_then(utc);
                         Some(Vocabulary {
                             word_id: c.get("wordId").and_then(Value::as_u64)? as u32,
                             reading_index: c.get("readingIndex").and_then(Value::as_u64)? as u32,
-                            spelling: c.get("text").or(c.get("spelling")).and_then(Value::as_str).unwrap_or_default().to_owned(),
-                            reading: c
-                                .get("reading")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                                .or_else(|| c.get("rubyText").and_then(Value::as_str).map(ruby_reading).map(str::to_owned))
-                                .unwrap_or_default(),
-                            state: c.get("state").or(c.get("knownState")).and_then(Value::as_u64).map(known_state),
+                            spelling: c.get("wordText").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                            reading: String::new(),
+                            state: Some(card_state(c.get("state").and_then(Value::as_u64)?, due.is_some_and(|d| d <= now))),
                         })
                     })
                     .collect()
@@ -326,7 +338,7 @@ impl JitenClient {
         self.post(&format!("user/vocabulary/add/{}/{}", v.word_id, v.reading_index), json!({})).map(|_| ())
     }
 
-    // Never forget or blacklist.
+    // "neverForget-add" or "blacklist-add".
     pub fn set_state(&self, v: &Vocabulary, state: &str) -> Result<(), JitenError> {
         self.post("srs/set-vocabulary-state", json!({ "wordId": v.word_id, "readingIndex": v.reading_index, "state": state })).map(|_| ())
     }
@@ -344,8 +356,8 @@ impl JitenClient {
         }
         let list: Vec<Value> = words.iter().map(|(id, index)| json!([id, index])).collect();
         let json = self.post("reader/lookup-vocabulary", json!({ "words": list }))?;
-        let states = json.get("result").and_then(Value::as_array).cloned().unwrap_or_else(|| json.as_array().cloned().unwrap_or_default());
-        Ok(states.iter().map(|s| state_value(s)).collect())
+        let states = json.get("result").and_then(Value::as_array).cloned().unwrap_or_default();
+        Ok(states.iter().map(state_value).collect())
     }
 
     // Looks a word up in the dictionary: its ids for the other calls.
@@ -379,43 +391,65 @@ pub struct Parsed {
     pub reading_index: u32,
 }
 
-// jiten.moe's states: 0 New, 1 Young, 2 Mature, 3 Blacklisted, 4 Due, 5 Mastered, 6 Redundant, 7 Suspended.
-fn known_state(v: u64) -> CardState {
+// jiten.moe's KnownState: 0 New (no card: a new card is Due), 1 Young, 2 Mature, 3 Blacklisted,
+// 4 Due, 5 Mastered (its "never forget"), 6 Redundant, 7 Suspended.
+pub(crate) fn known_state(v: u64) -> CardState {
     match v {
-        0 => CardState::New,
+        0 => CardState::NotInDeck,
         1 => CardState::Learning,
         2 => CardState::Known,
         3 => CardState::Blacklisted,
         4 => CardState::Due,
-        5 => CardState::Mastered,
+        5 => CardState::NeverForget,
         6 => CardState::Redundant,
-        _ => CardState::Suspended,
+        7 => CardState::Suspended,
+        _ => CardState::Unknown,
     }
 }
 
-// A word's state as the answers carry it: one number, or one per reading. The strongest of
-// several, as jpdb.io's `primary_of` orders them.
-fn state_value(v: &Value) -> Option<CardState> {
-    let one = |v: &Value| v.as_u64().map(known_state);
+// A card's FsrsState: 0 New, 1 Learning, 2 Review, 3 Relearning, 4 Blacklisted, 5 Mastered,
+// 6 Suspended. Young and Mature aren't told apart here (that takes the card's stability): a
+// card in review is Known until its chapter's states are asked for.
+pub(crate) fn card_state(v: u64, due: bool) -> CardState {
     match v {
-        Value::Array(per_reading) => {
-            let states: Vec<CardState> = per_reading.iter().filter_map(one).collect();
-            (!states.is_empty()).then(|| CardState::primary_of(&states))
-        }
-        other => one(other),
+        0 => CardState::Due,
+        1..=3 if due => CardState::Due,
+        1 | 3 => CardState::Learning,
+        2 => CardState::Known,
+        4 => CardState::Blacklisted,
+        5 => CardState::NeverForget,
+        6 => CardState::Suspended,
+        _ => CardState::Unknown,
     }
+}
+
+// jiten.moe writes its times in UTC, with or without the Z.
+fn utc(s: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+    chrono::DateTime::parse_from_rfc3339(s)
+        .map(|t| t.to_utc())
+        .ok()
+        .or_else(|| chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").ok().map(|t| t.and_utc()))
+}
+
+// A word's states, one or several (Due and Young, say): the one to show. Suspended wins, as on
+// jiten.moe.
+fn state_value(v: &Value) -> Option<CardState> {
+    let states: Vec<CardState> = v.as_array()?.iter().filter_map(Value::as_u64).map(known_state).collect();
+    if states.contains(&CardState::Suspended) {
+        return Some(CardState::Suspended);
+    }
+    (!states.is_empty()).then(|| CardState::primary_of(&states))
 }
 
 fn api_error(status: u16, body: &str) -> JitenError {
-    let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if matches!(status, 401 | 403) {
         return JitenError::Auth;
     }
+    // Problem details, or a bare string such as "Text is too long".
+    let json: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let message = json
-        .get("title")
-        .or(json.get("detail"))
-        .or(json.get("message"))
-        .and_then(Value::as_str)
+        .as_str()
+        .or_else(|| json.get("title").or(json.get("detail")).or(json.get("message")).and_then(Value::as_str))
         .filter(|m| !m.is_empty())
         .unwrap_or("the request failed");
     JitenError::Api(message.to_owned())
@@ -468,7 +502,8 @@ mod tests {
         });
         let client = JitenClient::with_transport("key", mock.clone());
         let words = client.parse_words(&["吾輩は猫である。".into()]).unwrap();
-        let found: Vec<(usize, usize, &str, Option<u32>)> = words[0].iter().map(|w| (w.start, w.len, w.spelling.as_str(), w.jmdict_id)).collect();
+        let found: Vec<(usize, usize, &str, Option<u32>)> =
+            words[0].iter().map(|w| (w.start, w.len, w.spelling.as_str(), w.jmdict_id)).collect();
         assert_eq!(
             found,
             [(0, 2, "吾輩", Some(100)), (2, 1, "は", Some(200)), (3, 1, "猫", Some(300)), (4, 3, "である", Some(400)), (7, 1, "。", None)]
@@ -523,27 +558,53 @@ mod tests {
     }
 
     #[test]
-    fn states_map_to_card_states() {
-        assert_eq!(known_state(0), CardState::New);
-        assert_eq!(known_state(1), CardState::Learning);
-        assert_eq!(known_state(2), CardState::Known);
-        assert_eq!(known_state(3), CardState::Blacklisted);
-        assert_eq!(known_state(4), CardState::Due);
-        assert_eq!(known_state(5), CardState::Mastered);
-        assert_eq!(known_state(6), CardState::Redundant);
-        assert_eq!(known_state(7), CardState::Suspended);
-    }
-
-    #[test]
     fn looked_up_states_follow_the_words_order() {
         let mock = Mock::new(|r| {
             let body: Value = serde_json::from_str(&r.body).unwrap();
-            assert_eq!(body["words"], json!([[100, 0], [300, 1]]));
-            Ok(Response::ok(json!({ "result": [[1], [3, 2]] }).to_string()))
+            assert_eq!(body["words"], json!([[100, 0], [300, 1], [400, 0], [500, 0]]));
+            Ok(Response::ok(json!({ "result": [[1], [4, 2], [0], [1, 7]] }).to_string()))
         });
         let client = JitenClient::with_transport("key", mock);
-        let states = client.lookup_states(&[(100, 0), (300, 1)]).unwrap();
-        assert_eq!(states, vec![Some(CardState::Learning), Some(CardState::Blacklisted)]);
+        let states = client.lookup_states(&[(100, 0), (300, 1), (400, 0), (500, 0)]).unwrap();
+        assert_eq!(states, [Some(CardState::Learning), Some(CardState::Due), Some(CardState::NotInDeck), Some(CardState::Suspended)]);
         assert!(client.lookup_states(&[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn cards_carry_their_state_and_due_ones_are_due() {
+        let mock = Mock::new(|_| {
+            Ok(Response::ok(
+                json!([
+                    { "wordId": 100, "readingIndex": 0, "wordText": "猫", "state": 2, "due": "2999-01-01T00:00:00Z" },
+                    { "wordId": 200, "readingIndex": 1, "wordText": "犬", "state": 2, "due": "2000-01-01T00:00:00" },
+                    { "wordId": 300, "readingIndex": 0, "wordText": "鳥", "state": 5, "due": "2000-01-01T00:00:00Z" },
+                ])
+                .to_string(),
+            ))
+        });
+        let cards = JitenClient::with_transport("key", mock).cards().unwrap();
+        let states: Vec<(u32, &str, Option<CardState>)> = cards.iter().map(|c| (c.word_id, c.spelling.as_str(), c.state)).collect();
+        assert_eq!(
+            states,
+            [(100, "猫", Some(CardState::Known)), (200, "犬", Some(CardState::Due)), (300, "鳥", Some(CardState::NeverForget))]
+        );
+    }
+
+    #[test]
+    fn a_text_too_long_goes_again_in_halves() {
+        // 吾輩は猫である。名前はまだ無い。 (Natsume Soseki, Aozora Bunko)
+        let mock = Mock::new(|r| {
+            let body: Value = serde_json::from_str(&r.body).unwrap();
+            let texts: Vec<&str> = body["text"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+            if texts.concat().chars().count() > 8 {
+                return Ok(Response { status: 400, body: json!("Text is too long").to_string(), retry_after: None });
+            }
+            let tokens: Vec<Value> = texts.iter().map(|_| json!([{ "wordId": 1, "readingIndex": 0, "start": 0, "length": 1 }])).collect();
+            Ok(Response::ok(json!({ "tokens": tokens, "vocabulary": [] }).to_string()))
+        });
+        let client = JitenClient::with_transport("key", mock);
+        let mut all = Vec::new();
+        client.words_of(&[("吾輩は猫である。名前はまだ無い。".to_owned(), 10)], &mut all).unwrap();
+        assert_eq!(all.iter().map(|w| w.start).collect::<Vec<_>>(), [10, 18]);
     }
 }

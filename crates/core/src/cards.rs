@@ -18,13 +18,11 @@ pub enum CardState {
     Redundant,
     Locked,
     Unknown,
-    // jiten.moe's Mastered; last so the others keep their place in `state as usize`.
-    Mastered,
 }
 
 impl CardState {
     // In the order of the enum, so `state as usize` indexes it.
-    pub const ALL: [CardState; 13] = [
+    pub const ALL: [CardState; 12] = [
         CardState::NotInDeck,
         CardState::New,
         CardState::Learning,
@@ -37,12 +35,11 @@ impl CardState {
         CardState::Redundant,
         CardState::Locked,
         CardState::Unknown,
-        CardState::Mastered,
     ];
 
     // Counted as known in the reading stats.
     pub fn is_known(self) -> bool {
-        matches!(self, CardState::Known | CardState::NeverForget | CardState::Blacklisted | CardState::Redundant | CardState::Mastered)
+        matches!(self, CardState::Known | CardState::NeverForget | CardState::Blacklisted | CardState::Redundant)
     }
 
     pub fn wire(self) -> &'static str {
@@ -59,7 +56,6 @@ impl CardState {
             CardState::Redundant => "redundant",
             CardState::Locked => "locked",
             CardState::Unknown => "unknown",
-            CardState::Mastered => "mastered",
         }
     }
 
@@ -81,19 +77,17 @@ impl CardState {
             CardState::Redundant => "Redundant",
             CardState::Locked => "Locked",
             CardState::Unknown => "Unknown",
-            CardState::Mastered => "Mastered",
         }
     }
 
     // jpdb.io gives a word several states; this is the one to show.
     pub fn primary_of(states: &[CardState]) -> CardState {
-        const ORDER: [CardState; 12] = [
+        const ORDER: [CardState; 11] = [
             CardState::Blacklisted,
             CardState::NeverForget,
             CardState::Failed,
             CardState::Due,
             CardState::Learning,
-            CardState::Mastered,
             CardState::Known,
             CardState::Locked,
             CardState::Redundant,

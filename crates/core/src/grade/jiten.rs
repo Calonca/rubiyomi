@@ -32,8 +32,17 @@ impl From<JitenError> for GradeError {
     }
 }
 
-// jiten.moe gives a word one state; every state there is can colour a word.
-pub const STATES: &[CardState] = &CardState::ALL;
+// The states jiten.moe's answers come to.
+pub const STATES: &[CardState] = &[
+    CardState::NotInDeck,
+    CardState::Due,
+    CardState::Learning,
+    CardState::Known,
+    CardState::NeverForget,
+    CardState::Redundant,
+    CardState::Suspended,
+    CardState::Blacklisted,
+];
 
 // jiten.moe's word id is the JMdict entry id, so words found offline are matched to
 // the synced cards by it. A sync learns every card's state at once; the states are
@@ -79,7 +88,7 @@ impl JitenGrader {
         }
         let found = self.client.parse(if sentence.is_empty() { &word.spelling } else { sentence })?;
         let by_id = word.jmdict_id.and_then(|id| found.iter().find(|p| p.word_id == id));
-        let found = by_id.or_else(|| found.iter().find(|p| p.text == word.spelling)).or_else(|| found.first());
+        let found = by_id.or_else(|| found.iter().find(|p| p.word_id != 0 && p.text == word.spelling));
         match found {
             Some(p) => Ok(Vocabulary {
                 word_id: p.word_id,
@@ -98,7 +107,7 @@ impl JitenGrader {
     }
 
     fn state_of(&self, v: &Vocabulary) -> Result<CardState, GradeError> {
-        Ok(self.client.state_of(v)?.unwrap_or(CardState::New))
+        Ok(self.client.state_of(v)?.unwrap_or(CardState::NotInDeck))
     }
 
     // Otherwise the next colouring would undo what was just done.
@@ -142,20 +151,11 @@ impl Grader for JitenGrader {
     fn sync(&self, progress: &dyn Fn(usize, usize)) -> Result<(), GradeError> {
         progress(0, 1);
         let cards = self.client.cards()?;
-        let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
-        let old = std::mem::take(&mut *synced);
         let mut map: HashMap<u32, Vec<Vocabulary>> = HashMap::new();
         for v in cards {
-            let v = Vocabulary {
-                spelling: if v.spelling.is_empty() {
-                    old.get(&v.word_id).and_then(|l| l.iter().find(|o| o.reading_index == v.reading_index)).map(|o| o.spelling.clone()).unwrap_or_default()
-                } else {
-                    v.spelling
-                },
-                ..v
-            };
             map.entry(v.word_id).or_default().push(v);
         }
+        let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
         self.save(&map);
         *synced = map;
         progress(1, 1);
@@ -166,7 +166,7 @@ impl Grader for JitenGrader {
         words
             .iter()
             .filter(|w| w.jmdict_id.is_some())
-            .map(|w| (w.key(), self.in_cards(w).map_or(CardState::New, |v| v.state.unwrap_or(CardState::Unknown))))
+            .map(|w| (w.key(), self.in_cards(w).map_or(CardState::NotInDeck, |v| v.state.unwrap_or(CardState::Unknown))))
             .collect()
     }
 
@@ -186,10 +186,18 @@ impl Grader for JitenGrader {
         let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
         for ((word_id, reading_index), state) in ids.into_iter().zip(states) {
             let Some(state) = state else { continue };
-            let list = synced.entry(word_id).or_default();
-            match list.iter_mut().find(|v| v.reading_index == reading_index) {
+            let slot = synced.get_mut(&word_id).and_then(|l| l.iter_mut().find(|v| v.reading_index == reading_index));
+            match slot {
                 Some(slot) => slot.state = Some(state),
-                None => list.push(Vocabulary { word_id, reading_index, spelling: String::new(), reading: String::new(), state: Some(state) }),
+                // Not kept: every word of every chapter would be.
+                None if state == CardState::NotInDeck => {}
+                None => synced.entry(word_id).or_default().push(Vocabulary {
+                    word_id,
+                    reading_index,
+                    spelling: String::new(),
+                    reading: String::new(),
+                    state: Some(state),
+                }),
             }
         }
         self.save(&synced);
@@ -216,8 +224,8 @@ impl Grader for JitenGrader {
 
     fn act(&self, word: &Word, action: &str, sentence: &str) -> Result<CardState, GradeError> {
         let state = match action {
-            NEVER_FORGET => "neverForget",
-            BLACKLIST => "blacklist",
+            NEVER_FORGET => "neverForget-add",
+            BLACKLIST => "blacklist-add",
             _ => return Err(GradeError::Other("not available".into())),
         };
         let v = self.ids(word, sentence)?;
@@ -234,13 +242,15 @@ mod tests {
     use crate::http::{Mock, Response};
     use crate::testing::tempdir;
 
-    // A hand-written jiten.moe: one card, 猫 (word id 100), Young; 犬 (300) Blacklisted.
+    // A hand-written jiten.moe: one card, 猫 (word id 100), learning; 犬 (300) blacklisted.
     fn server() -> std::sync::Arc<Mock> {
         Mock::new(|r| {
             let path = r.url.strip_prefix("https://api.jiten.moe/api/").unwrap_or_default();
             let body: Value = serde_json::from_str(&r.body).unwrap_or(Value::Null);
             let answer = match path {
-                "user/vocabulary/cards" => json!([{ "wordId": 100, "readingIndex": 0, "text": "猫", "reading": "ねこ", "state": 1 }]),
+                "user/vocabulary/cards" => {
+                    json!([{ "wordId": 100, "readingIndex": 0, "wordText": "猫", "state": 1, "due": "2999-01-01T00:00:00Z" }])
+                }
                 "reader/parse" => json!({
                     "tokens": [[{ "wordId": 300, "readingIndex": 0, "start": 0, "end": 1, "length": 1, "conjugations": [] }]],
                     "vocabulary": [{ "wordId": 300, "readingIndex": 0, "spelling": "犬", "reading": "犬[いぬ]", "partsOfSpeech": ["noun"], "meaningsChunks": [["dog"]] }],
@@ -270,9 +280,17 @@ mod tests {
         Word { spelling: spelling.into(), reading: reading.into(), jmdict_id: Some(id), ..Word::default() }
     }
 
+    // The colours page offers a colour for each listed state.
     #[test]
-    fn every_listed_state_can_be_the_one_shown() {
-        assert_eq!(STATES.len(), 13);
+    fn every_state_jiten_gives_is_listed() {
+        for v in 0..=7 {
+            assert!(STATES.contains(&crate::jiten::known_state(v)), "known state {v}");
+        }
+        for v in 0..=6 {
+            for due in [false, true] {
+                assert!(STATES.contains(&crate::jiten::card_state(v, due)), "card state {v}");
+            }
+        }
     }
 
     #[test]
@@ -305,11 +323,8 @@ mod tests {
         // The add's state sticks at once; the service's fresh state says otherwise.
         assert_eq!(grader.states(std::slice::from_ref(&dog))[&dog.key()], CardState::Learning);
         grader.refresh(&[cat.clone(), dog.clone()]).unwrap();
-        let bodies: Vec<String> = mock
-            .requests()
-            .iter()
-            .filter_map(|r| r.url.ends_with("reader/lookup-vocabulary").then(|| r.body.clone()))
-            .collect();
+        let bodies: Vec<String> =
+            mock.requests().iter().filter(|r| r.url.ends_with("reader/lookup-vocabulary")).map(|r| r.body.clone()).collect();
         assert_eq!(bodies.len(), 1);
         assert_eq!(serde_json::from_str::<Value>(&bodies[0]).unwrap()["words"], json!([[100, 0], [300, 0]]));
         assert_eq!(grader.states(std::slice::from_ref(&cat))[&cat.key()], CardState::Learning);

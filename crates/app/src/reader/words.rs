@@ -41,8 +41,7 @@ pub fn spans(text: &str, ink: impl Fn(usize) -> Ink) -> Vec<(String, Ink)> {
 // Every state has its colour; only a state not known yet has none.
 pub fn full_colour(state: CardState, dark: bool) -> Option<Color> {
     let v = match state {
-        CardState::Known => [0x37953c, 0x7ec87f],
-        CardState::Mastered => [0x1b5e20, 0x43a047],
+        CardState::Known => [0x2e7d32, 0x69c67a],
         CardState::NeverForget => [0x00695c, 0x4db6ac],
         CardState::Learning => [0x9a6a00, 0xe7b95a],
         CardState::Due => [0xb35309, 0xef9a55],

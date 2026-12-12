@@ -32,10 +32,9 @@ pub fn jpdb_words_tag() -> String {
     format!("jpdb-{}-{WORDS_FORMAT}", crate::library::EXTRACT_VERSION)
 }
 
-// Words found by jiten.moe, which keeps them with their meanings. The 2 marks the move to the
-// reader's parser, whose words carry their dictionary form and reading index.
+// Words found by jiten.moe, which keeps them with their meanings and reading index.
 pub fn jiten_words_tag() -> String {
-    format!("jiten2-{}-{WORDS_FORMAT}", crate::library::EXTRACT_VERSION)
+    format!("jiten-{}-{WORDS_FORMAT}", crate::library::EXTRACT_VERSION)
 }
 
 // Who parses the text on a server: jpdb.io or jiten.moe.
@@ -50,6 +49,13 @@ impl ParserClient {
         match self {
             ParserClient::Jpdb(c) => c.chapter_words(chapter).map_err(|e| e.to_string()),
             ParserClient::Jiten(c) => c.chapter_words(chapter).map_err(|e| e.to_string()),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            ParserClient::Jpdb(_) => "jpdb.io",
+            ParserClient::Jiten(_) => "jiten.moe",
         }
     }
 
