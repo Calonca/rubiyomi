@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
@@ -13,6 +14,7 @@ use rubiyomi_core::platform::Platform;
 use rubiyomi_core::settings::{Parser, ReviewSource, Settings};
 
 use crate::app::{Shared, shared};
+use crate::platform::NshPlatform;
 use crate::reviews::{self, Status};
 use crate::reviews_form::{ReviewsForm, ask, jiten_key_field, jpdb_key_field};
 use crate::ui::{self, c, glyph, scheme};
@@ -141,7 +143,7 @@ fn updates_item(_: Signal<Page>) -> Option<AnyElement> {
 fn parsing(shared: &Shared) -> AnyElement {
     let settings = shared.settings;
     let parser = computed(move || settings.with(|s| s.parser));
-    let (chooser, jpdb_section, jiten_section) = (shared.clone(), shared.clone(), shared.clone());
+    let (chooser, section) = (shared.clone(), shared.clone());
     view()
         .child(ui::hint("Who finds the words in the text, and their readings and meanings when you tap one."))
         .child(ui::segmented(
@@ -159,28 +161,60 @@ fn parsing(shared: &Shared) -> AnyElement {
             Parser::Device => {
                 ui::hint("Found with lindera and the JMdict dictionary. Nothing leaves the device, and it works offline.").into_element()
             }
-            Parser::Jpdb => jpdb_parsing(&jpdb_section),
-            Parser::Jiten => jiten_parsing(&jiten_section),
+            Parser::Jpdb => keyed_parsing(&section, &JPDB),
+            Parser::Jiten => keyed_parsing(&section, &JITEN),
         }))
         .into_element()
 }
 
+// A service that parses with the user's key: jpdb.io or jiten.moe.
+struct KeyedParser {
+    name: &'static str,
+    reviews: ReviewSource,
+    key: fn(&Settings) -> &String,
+    set_key: fn(&mut Settings, String),
+    check: fn(&str) -> Result<(), String>,
+    field: KeyField,
+}
+
+// The key's field: the platform, the key to start with, then what typing and committing do.
+type KeyField = fn(Arc<NshPlatform>, String, Box<dyn Fn(String)>, Box<dyn Fn(String)>) -> AnyElement;
+
+const JPDB: KeyedParser = KeyedParser {
+    name: "jpdb.io",
+    reviews: ReviewSource::Jpdb,
+    key: |s| &s.jpdb_key,
+    set_key: |s, key| s.jpdb_key = key,
+    check: |key| JpdbClient::new(key).parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()),
+    field: |platform, start, typing, commit| jpdb_key_field(platform, start, typing, commit),
+};
+
+const JITEN: KeyedParser = KeyedParser {
+    name: "jiten.moe",
+    reviews: ReviewSource::Jiten,
+    key: |s| &s.jiten_key,
+    set_key: |s, key| s.jiten_key = key,
+    check: |key| JitenClient::new(key).check().map_err(|e| e.to_string()),
+    field: |platform, start, typing, commit| jiten_key_field(platform, start, typing, commit),
+};
+
 // The key is the reviews' too, which then sync with it.
-fn save_key(shared: &Shared, key: &str) {
-    if shared.settings.with_untracked(|s| s.jpdb_key == key) {
+fn save_key(shared: &Shared, service: &KeyedParser, key: &str) {
+    if shared.settings.with_untracked(|s| (service.key)(s) == key) {
         return;
     }
     let mut changed = shared.settings.get_untracked();
-    changed.jpdb_key = key.to_owned();
-    if changed.reviews == ReviewSource::Jpdb {
+    (service.set_key)(&mut changed, key.to_owned());
+    if changed.reviews == service.reviews {
         reviews::apply(shared, changed);
     } else {
         reviews::apply_parsing(shared, changed);
     }
 }
 
-fn jpdb_parsing(shared: &Shared) -> AnyElement {
-    let start = shared.settings.with_untracked(|s| s.jpdb_key.clone());
+fn keyed_parsing(shared: &Shared, service: &'static KeyedParser) -> AnyElement {
+    let name = service.name;
+    let start = shared.settings.with_untracked(|s| (service.key)(s).clone());
     let (saved, tries) = (signal(start.trim().to_owned()), signal(0u32));
     let answer = signal_with(None, SignalEquals::Never);
     ask(
@@ -188,9 +222,9 @@ fn jpdb_parsing(shared: &Shared) -> AnyElement {
             let key = saved.get();
             (!key.is_empty()).then(|| (key, tries.get()))
         },
-        |(key, _)| {
-            let client = JpdbClient::new(key);
-            Box::new(move || client.parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()))
+        move |(key, _)| {
+            let key = key.clone();
+            Box::new(move || (service.check)(&key))
         },
         answer,
     );
@@ -198,89 +232,28 @@ fn jpdb_parsing(shared: &Shared) -> AnyElement {
     let typed = Rc::new(RefCell::new(start.clone()));
     {
         let (shared, typed) = (shared.clone(), typed.clone());
-        cleanup(move || save_key(&shared, typed.borrow().trim()));
+        cleanup(move || save_key(&shared, service, typed.borrow().trim()));
     }
     let commit = {
         let shared = shared.clone();
         move |key: String| {
-            save_key(&shared, &key);
+            save_key(&shared, service, &key);
             saved.set(key);
         }
     };
     view()
-        .child(ui::hint(
-            "Split the way jpdb.io's own reader splits them. The text of each chapter is sent to jpdb.io once, when you \
-             first open it, and its words are kept on the device. Offline, they are found on the device.",
-        ))
-        .child(jpdb_key_field(shared.platform.clone(), start, move |v| *typed.borrow_mut() = v, commit))
+        .child(ui::hint(format!(
+            "Split the way {name}'s own reader splits them. The text of each chapter is sent to {name} once, when you \
+             first open it, and its words are kept on the device. Offline, they are found on the device."
+        )))
+        .child((service.field)(shared.platform.clone(), start, Box::new(move |v| *typed.borrow_mut() = v), Box::new(commit)))
         .child(dynamic(move || {
             if saved.with(|k| k.is_empty()) {
                 return ui::hint("Until there's a key, the words are found on the device.").into_element();
             }
             match answer.get() {
-                None => ui::hint("Asking jpdb.io\u{2026}").into_element(),
-                Some(Ok(())) => ui::hint("jpdb.io takes the key.").into_element(),
-                Some(Err(e)) => ui::retry(format!("{e}. Until it's fixed, the words are found on the device."), tries),
-            }
-        }))
-        .into_element()
-}
-
-// The key is the reviews' too, which then sync with it.
-fn save_jiten_key(shared: &Shared, key: &str) {
-    if shared.settings.with_untracked(|s| s.jiten_key == key) {
-        return;
-    }
-    let mut changed = shared.settings.get_untracked();
-    changed.jiten_key = key.to_owned();
-    if changed.reviews == ReviewSource::Jiten {
-        reviews::apply(shared, changed);
-    } else {
-        reviews::apply_parsing(shared, changed);
-    }
-}
-
-fn jiten_parsing(shared: &Shared) -> AnyElement {
-    let start = shared.settings.with_untracked(|s| s.jiten_key.clone());
-    let (saved, tries) = (signal(start.trim().to_owned()), signal(0u32));
-    let answer = signal_with(None, SignalEquals::Never);
-    ask(
-        move || {
-            let key = saved.get();
-            (!key.is_empty()).then(|| (key, tries.get()))
-        },
-        |(key, _)| {
-            let client = JitenClient::new(key);
-            Box::new(move || client.parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()))
-        },
-        answer,
-    );
-    // Going back from the field may not take the focus from it first.
-    let typed = Rc::new(RefCell::new(start.clone()));
-    {
-        let (shared, typed) = (shared.clone(), typed.clone());
-        cleanup(move || save_jiten_key(&shared, typed.borrow().trim()));
-    }
-    let commit = {
-        let shared = shared.clone();
-        move |key: String| {
-            save_jiten_key(&shared, &key);
-            saved.set(key);
-        }
-    };
-    view()
-        .child(ui::hint(
-            "Split the way jiten.moe's own reader splits them. The text of each chapter is sent to jiten.moe once, when you \
-             first open it, and its words are kept on the device. Offline, they are found on the device.",
-        ))
-        .child(jiten_key_field(shared.platform.clone(), start, move |v| *typed.borrow_mut() = v, commit))
-        .child(dynamic(move || {
-            if saved.with(|k| k.is_empty()) {
-                return ui::hint("Until there's a key, the words are found on the device.").into_element();
-            }
-            match answer.get() {
-                None => ui::hint("Asking jiten.moe\u{2026}").into_element(),
-                Some(Ok(())) => ui::hint("jiten.moe takes the key.").into_element(),
+                None => ui::hint(format!("Asking {name}\u{2026}")).into_element(),
+                Some(Ok(())) => ui::hint(format!("{name} takes the key.")).into_element(),
                 Some(Err(e)) => ui::retry(format!("{e}. Until it's fixed, the words are found on the device."), tries),
             }
         }))

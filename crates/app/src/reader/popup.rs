@@ -349,8 +349,7 @@ impl ReaderState {
         let index = self.index.get_untracked();
         let parsed = self.shared.parser.get_untracked().and_then(|p| {
             let tag = p.words_tag();
-            let colours =
-                self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(tag.as_str()))?;
+            let colours = self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(tag.as_str()))?;
             let w = colours.word_at(offset).filter(|w| w.start >= block_start)?;
             Some(Word { start: w.start - block_start, ..w.clone() })
         });

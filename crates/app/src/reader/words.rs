@@ -128,14 +128,14 @@ impl Colours {
     }
 }
 
-// A chapter's words, from the service that parses when one does, else from the finder on the
-// device; and why it failed, as words found by the fallback aren't saved.
+// A chapter's words, from jpdb.io or jiten.moe when one parses, else from the finder on the
+// device; and what failed, as words found by the fallback aren't saved.
 pub fn find_words(chapter: &Chapter, finder: Option<&Finder>, parser: Option<&ParserClient>) -> (Vec<Word>, Option<String>) {
-    let failed = match parser.map(|p| p.chapter_words(chapter)) {
-        Some(Ok(words)) => return (words, None),
-        Some(Err(e)) => {
-            log::warn!("the parsing service couldn't parse the chapter: {e}");
-            Some(e)
+    let failed = match parser.map(|p| (p.name(), p.chapter_words(chapter))) {
+        Some((_, Ok(words))) => return (words, None),
+        Some((name, Err(e))) => {
+            log::warn!("{name} couldn't parse the chapter: {e}");
+            Some(format!("{name} couldn't find the words ({e})"))
         }
         None => None,
     };
@@ -266,7 +266,7 @@ impl ReaderState {
             if let Some(e) = failed
                 && !state.words.told_failed.replace(true)
             {
-                snackbar(format!("The parsing service couldn't find the words ({e}), so this device did. See Settings → Parsing."));
+                snackbar(format!("{e}, so this device did. See Settings → Parsing."));
             }
             let words = colours.words.clone();
             state.words.colours.set(Some(Rc::new(colours)));
@@ -275,8 +275,8 @@ impl ReaderState {
         });
     }
 
-    // What the words of a chapter are cached under: the parsing service's tag when one parses,
-    // else the finder's.
+    // What the words of a chapter are cached under: the parser's tag when one parses, else the
+    // finder's.
     fn words_tag_for(&self, parser: Option<&ParserClient>) -> Option<String> {
         match parser {
             Some(p) => Some(p.words_tag()),

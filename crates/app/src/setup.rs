@@ -47,15 +47,22 @@ fn reviews(reviewing: Signal<bool>) -> AnyElement {
     let (draft, source) = (form.draft, form.source);
     view()
         .child(heading("Reviews"))
-        .child(text("Do you study with jpdb.io, Anki, WaniKani or jiten.moe?").text_size(px(16.0)).pb_3().text_color(move || c(scheme().on_surface)))
+        .child(
+            text("Do you study with jpdb.io, Anki, WaniKani or jiten.moe?")
+                .text_size(px(16.0))
+                .pb_3()
+                .text_color(move || c(scheme().on_surface)),
+        )
         .child(form.view())
         .child(dynamic(move || {
-            if !matches!(source.get(), ReviewSource::Jpdb | ReviewSource::Jiten) {
-                return view().into_element();
-            }
-            ui::hint(
-                "The review service will also find the words in the text, as its own reader does. You can change that in Settings \u{2192} Parsing.",
-            )
+            let name = match source.get() {
+                ReviewSource::Jpdb => "jpdb.io",
+                ReviewSource::Jiten => "jiten.moe",
+                _ => return view().into_element(),
+            };
+            ui::hint(format!(
+                "{name} will also find the words in the text, as its own reader does. You can change that in Settings \u{2192} Parsing."
+            ))
             .into_element()
         }))
         .child(

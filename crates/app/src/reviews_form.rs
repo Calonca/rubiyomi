@@ -112,7 +112,7 @@ impl ReviewsForm {
             },
             |(key, _)| {
                 let client = JitenClient::new(key);
-                Box::new(move || client.parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()))
+                Box::new(move || client.check().map_err(|e| e.to_string()))
             },
             jiten_ok,
         );
