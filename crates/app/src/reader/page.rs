@@ -286,6 +286,9 @@ fn column_line(rect: Rect, size: f32, colour: Color) -> AnyElement {
 fn reading(ruby: &PlacedRuby, style: &PageStyle, ink: InkOf) -> AnyElement {
     let r = ruby.rect;
     let color = ink(ruby.block, ruby.offset).colour.map_or(style.ruby, c);
+    if ruby.gloss {
+        return english_reading(ruby, style, color);
+    }
     if style.vertical {
         let column = ruby.text.chars().map(|ch| {
             row_text(ch.to_string(), ruby.size, style.family, color).text_center().w_full().h(px(ruby.size)).line_height(px(ruby.size))
@@ -303,6 +306,20 @@ fn reading(ruby: &PlacedRuby, style: &PageStyle, ink: InkOf) -> AnyElement {
         .top(px(r.y - ruby.size * LEADING))
         .w(px(r.w + 2.0 * room))
         .into_element()
+}
+
+// A word's English over it, along the line: in a column, turned to run down it.
+fn english_reading(ruby: &PlacedRuby, style: &PageStyle, color: Rgba) -> AnyElement {
+    let r = ruby.rect;
+    let out = row_text(ruby.text.clone(), ruby.size, style.family, color).italic().text_center().select_none().absolute();
+    if !style.vertical {
+        let room = ruby.size * 2.0;
+        return out.left(px(r.x - room)).top(px(r.y - ruby.size * LEADING)).w(px(r.w + 2.0 * room)).into_element();
+    }
+    // Laid flat about the middle of its place, then turned; a little longer, so it isn't cut.
+    let (w, h) = (r.h + 4.0 * ruby.size, ruby.size * (1.0 + 2.0 * LEADING));
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    out.left(px(cx - w / 2.0)).top(px(cy - h / 2.0)).w(px(w)).rotate(radians(FRAC_PI_2)).into_element()
 }
 
 // A tap on a line, in page coordinates.

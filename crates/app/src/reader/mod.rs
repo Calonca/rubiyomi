@@ -16,11 +16,13 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 #[cfg(not(target_os = "android"))]
 use nsh_core::{TouchEvent, TouchPhase};
+use rubiyomi_core::finder::Word;
+use rubiyomi_core::gloss::Gloss;
 use rubiyomi_core::library::{BookId, BookMeta, Progress, fsutil::now};
 use rubiyomi_core::platform::Platform;
-use rubiyomi_core::reader::layout::{FixedMeasure, LayoutBlock, LayoutConfig, Page, layout, page_for_offset};
+use rubiyomi_core::reader::layout::{FixedMeasure, LayoutBlock, LayoutConfig, Page, PlacedRuby, layout, page_for_offset};
 use rubiyomi_core::reader::runs::{Run, book_runs};
-use rubiyomi_core::settings::{Furigana, PageSettings, Typeface};
+use rubiyomi_core::settings::{English, Furigana, PageSettings, Typeface};
 use rubiyomi_core::text::{Block, Chapter, TextBlock};
 use rubiyomi_core::theme::Scheme;
 
@@ -65,7 +67,8 @@ fn config(width: f32, height: f32, p: &PageSettings) -> LayoutConfig {
         height: (height - p.margin - if p.show_position { p.margin.max(FOOTER) } else { p.margin }).max(40.0),
         font_size: p.font_size,
         line_height: p.line_height,
-        show_ruby: p.furigana != Furigana::Hide,
+        // English over words sits where furigana go.
+        show_ruby: p.furigana != Furigana::Hide || p.english == English::Above,
         ruby_scale: 0.5,
         max_chars_per_line: p.max_chars_per_line,
         heading_scale: 1.25,
@@ -259,6 +262,7 @@ pub struct ReaderState {
     chapter: Signal<Arc<Chapter>>,
     size: Signal<(f32, f32)>,
     laid: Signal<Option<Rc<Laid>>>,
+    measures: Rc<[NshMeasure; 2]>,
     page: Signal<usize>,
     bar: Signal<bool>,
     chapters: Signal<bool>,
@@ -316,9 +320,35 @@ impl ReaderState {
         }
     }
 
+    // The words shown in English and not tapped back.
+    fn english_shown(&self) -> Vec<Gloss> {
+        let index = self.index.get_untracked();
+        let Some(colours) = self.words.colours.get().filter(|c| c.index == index) else { return Vec::new() };
+        self.words.revealed.with(|r| colours.glosses.iter().filter(|g| !r.contains(&g.start)).cloned().collect())
+    }
+
+    // A tap on a word with its English over it shows its reading, before any look-up.
+    fn reveal(&self, offset: usize) -> bool {
+        if self.shared.page.with_untracked(|p| p.english) != English::Above {
+            return false;
+        }
+        let index = self.index.get_untracked();
+        let start = self
+            .words
+            .colours
+            .with_untracked(|c| c.as_ref().filter(|c| c.index == index).and_then(|c| c.gloss_at(offset)).map(|g| g.start));
+        let Some(start) = start.filter(|s| self.words.revealed.with_untracked(|r| !r.contains(s))) else { return false };
+        self.close_popup();
+        self.words.revealed.update(|r| {
+            r.insert(start);
+        });
+        true
+    }
+
     fn open_chapter(&self, index: usize, place: Place) {
         let Some(chapter) = self.shared.library.chapter(&self.meta.id, index) else { return };
         self.mark.set(None);
+        self.words.revealed.update(|r| r.clear());
         self.close_popup();
         self.place.set(place);
         self.opening.set(self.opening.get() + 1);
@@ -328,7 +358,11 @@ impl ReaderState {
         });
     }
 
-    fn lay_out(&self, measures: &[NshMeasure; 2]) {
+    fn measure(&self, typeface: Typeface) -> &NshMeasure {
+        &self.measures[(typeface == Typeface::Serif) as usize]
+    }
+
+    fn lay_out(&self) {
         let (width, height) = self.size.get();
         let (cfg, typeface, vertical, book_ruby) =
             self.shared.page.with(|p| (config(width, height, p), p.typeface, p.vertical, p.furigana != Furigana::Dictionary));
@@ -342,8 +376,7 @@ impl ReaderState {
             return;
         }
         let started = Instant::now();
-        let measure = &measures[(typeface == Typeface::Serif) as usize];
-        let pages = pages_of(&chapter, &cfg, book_ruby, measure);
+        let pages = pages_of(&chapter, &cfg, book_ruby, self.measure(typeface));
         log::info!("laid out chapter {index}: {} chars into {} pages in {:?}", chapter.char_len(), pages.len(), started.elapsed());
         // The word marked on the page shown, as after a look-up, stays in sight when the page is
         // laid out again, as on turning the phone; else the page's first line does.
@@ -566,16 +599,48 @@ fn page_row(state: &ReaderState, laid: &Rc<Laid>, at: usize) -> AnyElement {
     let page_ink = state.page_ink();
     let ink = move |_, offset| page_ink.at(offset);
     let page = &laid.pages[at];
+    let (dictionary, english) = state.shared.page.with(|p| (p.furigana == Furigana::Dictionary, p.english));
+    let index = state.index.get_untracked();
+    let words = state.words.colours.get().filter(|c| c.index == index);
     // Their extent only sizes what's drawn centred over the word, so any measure will do.
-    let mut readings = if state.shared.page.with(|p| p.furigana == Furigana::Dictionary) {
-        let index = state.index.get_untracked();
-        let words = state.words.colours.get().filter(|c| c.index == index);
-        words.map(|c| rubiyomi_core::furigana::on_page(page, &c.words, &laid.cfg, &FixedMeasure)).unwrap_or_default()
+    let mut readings = if dictionary {
+        words.as_ref().map(|c| rubiyomi_core::furigana::on_page(page, &c.words, &laid.cfg, &FixedMeasure)).unwrap_or_default()
     } else {
         page.ruby.clone()
     };
-    rubiyomi_core::furigana::fit(&mut readings, laid.cfg.vertical);
+    if english != English::Off
+        && let Some(c) = &words
+    {
+        readings_with_english(&mut readings, page, c, &state.english_shown(), &laid.cfg, state.measure(typeface));
+    }
+    rubiyomi_core::furigana::fit(&mut readings, &laid.cfg, state.measure(typeface));
     page_view(page, &readings, &style, &ink, on_tap, file_of).left(px(margin)).top(px(margin)).into_element()
+}
+
+// Over a word shown in English, its English stands where its reading would; a word tapped back
+// to Japanese gets its reading, if there's room for one.
+fn readings_with_english(
+    readings: &mut Vec<PlacedRuby>,
+    page: &Page,
+    colours: &words::Colours,
+    shown: &[Gloss],
+    cfg: &LayoutConfig,
+    measure: &NshMeasure,
+) {
+    let covered = |offset: usize| shown.iter().any(|g| (g.start..g.start + g.len).contains(&offset));
+    readings.retain(|r| !covered(r.offset));
+    if !cfg.show_ruby {
+        return;
+    }
+    let first = colours.glosses.partition_point(|g| g.start + g.len <= page.start);
+    let revealed: Vec<Word> = colours.glosses[first..]
+        .iter()
+        .take_while(|g| g.start < page.end)
+        .filter(|g| !covered(g.start) && !readings.iter().any(|r| (g.start..g.start + g.len).contains(&r.offset)))
+        .filter_map(|g| colours.word_at(g.start).cloned())
+        .collect();
+    readings.extend(rubiyomi_core::furigana::on_page(page, &revealed, cfg, &FixedMeasure));
+    readings.extend(rubiyomi_core::gloss::above(page, shown, cfg, measure));
 }
 
 fn next_chapter_row(state: &ReaderState, index: usize) -> AnyElement {
@@ -993,6 +1058,7 @@ pub fn screen(id: BookId) -> impl IntoElement {
         chapter: signal_with(Arc::new(chapter), SignalEquals::Never),
         size: signal((0.0, 0.0)),
         laid: signal_with(None, SignalEquals::Never),
+        measures: Rc::new([NshMeasure::new(family(Typeface::Sans)), NshMeasure::new(family(Typeface::Serif))]),
         page: signal(0),
         bar: signal(false),
         chapters: signal(false),
@@ -1021,17 +1087,17 @@ pub fn screen(id: BookId) -> impl IntoElement {
     // Cloned before the closure is set, so it doesn't hold itself.
     let tapped = state.clone();
     state.word_tap = Some(Rc::new(move |block, offset| tapped.look_up(block, offset)));
-    let measures = [NshMeasure::new(family(Typeface::Sans)), NshMeasure::new(family(Typeface::Serif))];
     {
         let state = state.clone();
-        effect(move || state.lay_out(&measures));
+        effect(move || state.lay_out());
     }
     {
         let state = state.clone();
         let page = state.shared.page;
         // Apart, so the rest of the page's settings don't find the words again.
         let for_furigana = computed(move || page.with(|p| p.furigana == Furigana::Dictionary));
-        effect(move || state.colour(for_furigana.get()));
+        let for_english = computed(move || page.with(|p| p.english != English::Off));
+        effect(move || state.colour(for_furigana.get(), for_english.get()));
     }
     state.watch_skimming();
     #[cfg(not(target_os = "android"))]

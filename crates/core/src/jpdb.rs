@@ -222,6 +222,7 @@ impl JpdbClient {
                             jmdict_id: v.first()?.as_u64().and_then(|id| u32::try_from(id).ok()),
                             reading_index: None,
                             ruby: furigana(t.get(3)),
+                            name: false,
                         })
                     })
                     .collect();

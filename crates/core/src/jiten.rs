@@ -247,6 +247,7 @@ impl JitenClient {
                             jmdict_id: (word_id != 0).then_some(word_id),
                             reading_index: (word_id != 0).then_some(reading_index),
                             ruby: v.and_then(|v| v.get("reading")).and_then(Value::as_str).map(ruby).unwrap_or_default(),
+                            name: false,
                         })
                     })
                     .collect();
