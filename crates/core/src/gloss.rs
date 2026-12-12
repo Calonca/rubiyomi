@@ -20,7 +20,7 @@ pub fn studied(state: CardState) -> bool {
 }
 
 // A kanji to know, leaving out the repeat and abbreviation marks, which read as what they stand for.
-fn is_real_kanji(c: char) -> bool {
+pub(crate) fn is_real_kanji(c: char) -> bool {
     is_kanji(c) && !matches!(c, '々' | '〆' | 'ヶ' | 'ヵ')
 }
 
@@ -96,6 +96,12 @@ pub struct Gloss {
     pub stem: usize,
     pub len: usize,
     pub text: String,
+}
+
+// The chapter's kanji not yet read, each once, in the order met.
+pub fn kanji_to_ask(chars: &[char], readable: &Readable) -> Vec<char> {
+    let mut seen = Readable::new();
+    chars.iter().copied().filter(|c| is_real_kanji(*c) && !readable.contains(c) && seen.insert(*c)).collect()
 }
 
 // The chars of a chapter, at chapter offsets; an image counts one.
