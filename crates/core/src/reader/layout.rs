@@ -53,7 +53,7 @@ impl Default for LayoutConfig {
 }
 
 impl LayoutConfig {
-    fn main_extent(&self) -> f32 {
+    pub(crate) fn main_extent(&self) -> f32 {
         if self.vertical { self.height } else { self.width }
     }
 
@@ -134,6 +134,8 @@ pub struct PlacedRuby {
     // Where the text it stands over starts, as a chapter offset.
     pub offset: usize,
     pub generated: bool,
+    // English, read along the line rather than a glyph at a time.
+    pub gloss: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -577,6 +579,7 @@ fn place_line(page: &mut Page, line: &Line, cross: f32, pitch: f32, cfg: &Layout
                 run: r.run,
                 offset: unit.glyphs.first().map_or(0, |g| g.offset),
                 generated: r.generated,
+                gloss: false,
             });
         }
     }

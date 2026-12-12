@@ -175,6 +175,13 @@ impl Grader for JitenGrader {
             .collect()
     }
 
+    // A sync holds every card, so the kanji of those studied are all there is to know.
+    fn readable_kanji(&self) -> crate::gloss::Readable {
+        let synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
+        let studied = synced.values().flatten().filter(|v| v.state.is_some_and(crate::gloss::studied));
+        crate::gloss::readable_of(studied.map(|v| v.spelling.as_str()))
+    }
+
     fn refresh(&self, words: &[Word]) -> Result<(), GradeError> {
         // Every word jiten.moe could know, in a stable order so the answers line up. Asked for
         // all of them: a blacklisted or never-forget word may not be a card the sync lists.
@@ -305,6 +312,7 @@ mod tests {
         grader.sync(&|_, _| {}).unwrap();
         let cat = word("猫", "ねこ", 100);
         assert_eq!(grader.states(std::slice::from_ref(&cat))[&cat.key()], CardState::Learning);
+        assert_eq!(grader.readable_kanji(), crate::gloss::readable_of(["猫"]), "the kanji of a card studied read");
         assert_eq!(grader.grade(&cat, 3, "").unwrap(), CardState::Learning);
         let dog = word("犬", "いぬ", 300);
         grader.add(&dog, "犬がいた。").unwrap();

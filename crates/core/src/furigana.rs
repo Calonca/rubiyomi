@@ -100,12 +100,7 @@ pub fn over_text(text: &str, spelling: &str, reading: &str) -> Vec<(Range<usize>
 // `words` are in chapter order. A run of kanji broken over two lines gets its reading over the
 // longer piece.
 pub fn on_page(page: &Page, words: &[Word], cfg: &LayoutConfig, measure: &dyn Measure) -> Vec<PlacedRuby> {
-    let mut at: HashMap<usize, &PlacedGlyph> = HashMap::new();
-    for g in &page.glyphs {
-        for offset in g.offset..g.offset + g.len.max(1) {
-            at.insert(offset, g);
-        }
-    }
+    let at = glyphs_by_offset(page);
     let first = words.partition_point(|w| w.start + w.len <= page.start);
     let mut out = Vec::new();
     for w in words[first..].iter().take_while(|w| w.start < page.end) {
@@ -116,13 +111,31 @@ pub fn on_page(page: &Page, words: &[Word], cfg: &LayoutConfig, measure: &dyn Me
         let given = w.ruby.iter().map(|r| (r.start as usize..(r.start + r.len) as usize, r.text.clone())).filter(|(r, _)| r.end <= w.len);
         let readings: Vec<_> = if w.ruby.is_empty() { over_text(&text, &w.spelling, &w.reading) } else { given.collect() };
         for (range, reading) in readings {
-            out.extend(place(&glyphs[range], reading, cfg, measure));
+            out.extend(place(&glyphs[range], reading, false, cfg, measure));
         }
     }
     out
 }
 
-fn place(glyphs: &[&PlacedGlyph], reading: String, cfg: &LayoutConfig, measure: &dyn Measure) -> Option<PlacedRuby> {
+// The glyphs of the page by the chapter offsets they stand for.
+pub(crate) fn glyphs_by_offset(page: &Page) -> HashMap<usize, &PlacedGlyph> {
+    let mut at: HashMap<usize, &PlacedGlyph> = HashMap::new();
+    for g in &page.glyphs {
+        for offset in g.offset..g.offset + g.len.max(1) {
+            at.insert(offset, g);
+        }
+    }
+    at
+}
+
+// English is read along the line, so in a column it runs down it, turned.
+pub(crate) fn place(
+    glyphs: &[&PlacedGlyph],
+    reading: String,
+    gloss: bool,
+    cfg: &LayoutConfig,
+    measure: &dyn Measure,
+) -> Option<PlacedRuby> {
     let line = |g: &PlacedGlyph| if cfg.vertical { g.rect.x } else { g.rect.y };
     let mut pieces: Vec<Vec<&PlacedGlyph>> = Vec::new();
     for g in glyphs {
@@ -140,51 +153,106 @@ fn place(glyphs: &[&PlacedGlyph], reading: String, cfg: &LayoutConfig, measure: 
     let ruby = size * cfg.ruby_scale;
     let rect = if cfg.vertical {
         let (top, bottom) = piece.iter().fold((f32::MAX, f32::MIN), |(t, b), g| (t.min(g.rect.y), b.max(g.rect.bottom())));
-        let extent = reading.chars().count() as f32 * ruby;
+        let extent = if gloss { measure.advance(&reading, ruby) } else { reading.chars().count() as f32 * ruby };
         Rect { x: first.rect.x + size, y: top + (bottom - top - extent) / 2.0, w: ruby, h: extent }
     } else {
         let (left, right) = piece.iter().fold((f32::MAX, f32::MIN), |(l, r), g| (l.min(g.rect.x), r.max(g.rect.right())));
         let extent = measure.advance(&reading, ruby);
         Rect { x: left + (right - left - extent) / 2.0, y: first.rect.y - ruby, w: extent, h: ruby }
     };
-    Some(PlacedRuby { text: reading, rect, size: ruby, block: first.block, run: first.run, offset: first.offset, generated: true })
+    Some(PlacedRuby { text: reading, rect, size: ruby, block: first.block, run: first.run, offset: first.offset, generated: true, gloss })
 }
 
 // Readings side by side on a line that would run into each other are made smaller, each around
-// its own centre, until they just meet.
-pub fn fit(ruby: &mut [PlacedRuby], vertical: bool) {
+// its own centre, until they just meet. English gives way to them: it keeps to what they and the
+// page leave it, moved off its word's middle, then made smaller, then cut short.
+pub fn fit(ruby: &mut [PlacedRuby], cfg: &LayoutConfig, measure: &dyn Measure) {
+    let vertical = cfg.vertical;
     let line = |r: &PlacedRuby| if vertical { r.rect.x } else { r.rect.bottom() };
-    let (at, extent) =
-        (|r: &PlacedRuby| if vertical { r.rect.y } else { r.rect.x }, |r: &PlacedRuby| if vertical { r.rect.h } else { r.rect.w });
+    let half = |r: &PlacedRuby| if vertical { r.rect.h / 2.0 } else { r.rect.w / 2.0 };
+    let centre = |r: &PlacedRuby| half(r) + if vertical { r.rect.y } else { r.rect.x };
     let mut order: Vec<usize> = (0..ruby.len()).collect();
-    order.sort_by(|&a, &b| line(&ruby[a]).total_cmp(&line(&ruby[b])).then(at(&ruby[a]).total_cmp(&at(&ruby[b]))));
+    order.sort_by(|&a, &b| line(&ruby[a]).total_cmp(&line(&ruby[b])).then(centre(&ruby[a]).total_cmp(&centre(&ruby[b]))));
     let mut scale = vec![1.0f32; ruby.len()];
+    let mut free = vec![(0.0f32, cfg.main_extent()); ruby.len()];
     for pair in order.windows(2) {
         let (a, b) = (&ruby[pair[0]], &ruby[pair[1]]);
         if line(a) != line(b) {
             continue;
         }
-        let apart = (at(b) + extent(b) / 2.0) - (at(a) + extent(a) / 2.0);
-        let wanted = (extent(a) + extent(b)) / 2.0;
-        if wanted > apart && wanted > 0.0 {
-            let s = (apart / wanted).max(0.5);
-            scale[pair[0]] = scale[pair[0]].min(s);
-            scale[pair[1]] = scale[pair[1]].min(s);
-        }
-    }
-    for (r, s) in ruby.iter_mut().zip(scale) {
-        if s >= 1.0 {
+        let (from, to) = (centre(a), centre(b));
+        let (apart, wanted) = (to - from, half(a) + half(b));
+        if !a.gloss && !b.gloss {
+            if wanted > apart && wanted > 0.0 {
+                let s = (apart / wanted).max(0.5);
+                scale[pair[0]] = scale[pair[0]].min(s);
+                scale[pair[1]] = scale[pair[1]].min(s);
+            }
             continue;
         }
-        let rect = r.rect;
-        r.size *= s;
-        r.rect = if vertical {
-            let h = rect.h * s;
-            Rect { y: rect.y + (rect.h - h) / 2.0, h, w: rect.w * s, ..rect }
-        } else {
-            let w = rect.w * s;
-            Rect { x: rect.x + (rect.w - w) / 2.0, y: rect.bottom() - rect.h * s, w, h: rect.h * s }
+        let air = a.size.min(b.size) * 0.15;
+        let (a_half, b_half) = (half(a) + air, half(b) + air);
+        let border = match (a.gloss, b.gloss) {
+            (_, false) => (to - half(b)).max(from),
+            (false, _) => (from + half(a)).min(to),
+            _ if a_half + b_half <= apart => (from + a_half + to - b_half) / 2.0,
+            // The shorter has what it wants, if that's no more than its half.
+            _ if a_half < b_half => from + a_half.min(apart / 2.0),
+            _ => to - b_half.min(apart / 2.0),
         };
+        free[pair[0]].1 = border - air;
+        free[pair[1]].0 = border + air;
+    }
+    for (i, r) in ruby.iter_mut().enumerate() {
+        let rect = r.rect;
+        if r.gloss {
+            let (from, to) = free[i];
+            let (middle, size) = (centre(r), r.size);
+            (r.text, r.size) = shortened(&r.text, size, to - from, measure);
+            let extent = measure.advance(&r.text, r.size);
+            let at = (middle - extent / 2.0).min(to - extent).max(from);
+            r.rect = if vertical {
+                Rect { x: rect.x, y: at, w: rect.w * r.size / size, h: extent }
+            } else {
+                let h = rect.h * r.size / size;
+                Rect { x: at, y: rect.bottom() - h, w: extent, h }
+            };
+        } else if scale[i] < 1.0 {
+            let s = scale[i];
+            r.size *= s;
+            r.rect = if vertical {
+                let h = rect.h * s;
+                Rect { y: rect.y + (rect.h - h) / 2.0, h, w: rect.w * s, ..rect }
+            } else {
+                let w = rect.w * s;
+                Rect { x: rect.x + (rect.w - w) / 2.0, y: rect.bottom() - rect.h * s, w, h: rect.h * s }
+            };
+        }
+    }
+}
+
+// English to fit in `room`, and its size: a little smaller, then with fewer words, the last of
+// which may be smaller still.
+fn shortened(english: &str, size: f32, room: f32, measure: &dyn Measure) -> (String, f32) {
+    const SMALLER: f32 = 0.7;
+    const SMALLEST: f32 = 0.5;
+    let words: Vec<&str> = english.split_whitespace().collect();
+    for n in (1..=words.len()).rev() {
+        let text = if n == words.len() { english.to_owned() } else { format!("{}…", words[..n].join(" ").trim_end_matches([',', ';'])) };
+        let scale = room / measure.advance(&text, size);
+        if scale >= if n == 1 { SMALLEST } else { SMALLER } {
+            let least = if n == words.len() { 1.0 } else { SMALLER };
+            return (text, size * scale.min(least));
+        }
+    }
+    let mut chars: Vec<char> = words.first().map(|w| w.chars().collect()).unwrap_or_default();
+    let size = size * SMALLEST;
+    loop {
+        chars.pop();
+        let text = format!("{}…", chars.iter().collect::<String>());
+        if chars.is_empty() || measure.advance(&text, size) <= room {
+            return (text, size);
+        }
     }
 }
 
@@ -277,9 +345,10 @@ mod tests {
             run: 0,
             offset: 0,
             generated: true,
+            gloss: false,
         };
         let mut ruby = vec![at(0.0, 40.0), at(30.0, 40.0), at(200.0, 20.0)];
-        fit(&mut ruby, false);
+        fit(&mut ruby, &LayoutConfig::default(), &FixedMeasure);
         assert!(ruby[0].size < 10.0 && ruby[0].size == ruby[1].size);
         assert!((ruby[0].rect.right() - ruby[1].rect.x).abs() < 0.01);
         assert_eq!(ruby[0].rect.bottom(), 100.0);
