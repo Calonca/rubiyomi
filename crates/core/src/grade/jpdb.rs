@@ -45,6 +45,8 @@ pub struct JpdbGrader {
     deck: String,
     deck_name: String,
     synced: Mutex<HashMap<u64, Vec<Vocabulary>>>,
+    // Kanji asked about as words of their own, and whether studied; asked once a run.
+    kanji: Mutex<HashMap<char, bool>>,
     path: PathBuf,
 }
 
@@ -52,7 +54,14 @@ impl JpdbGrader {
     pub fn new(client: JpdbClient, deck: &str, deck_name: &str, data_dir: &Path) -> Self {
         let path = data_dir.join("jpdb-decks.json");
         let synced = read_json_or_default(&path);
-        JpdbGrader { client, deck: deck.to_owned(), deck_name: deck_name.to_owned(), synced: Mutex::new(synced), path }
+        JpdbGrader {
+            client,
+            deck: deck.to_owned(),
+            deck_name: deck_name.to_owned(),
+            synced: Mutex::new(synced),
+            kanji: Mutex::default(),
+            path,
+        }
     }
 
     fn save(&self, map: &HashMap<u64, Vec<Vocabulary>>) {
@@ -159,7 +168,31 @@ impl Grader for JpdbGrader {
     fn readable_kanji(&self) -> crate::gloss::Readable {
         let synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
         let studied = synced.values().flatten().filter(|v| crate::gloss::studied(CardState::primary_of(&v.states)));
-        crate::gloss::readable_of(studied.map(|v| v.spelling.as_str()))
+        let mut readable = crate::gloss::readable_of(studied.map(|v| v.spelling.as_str()));
+        let kanji = self.kanji.lock().unwrap_or_else(|e| e.into_inner());
+        readable.extend(kanji.iter().filter(|(_, studied)| **studied).map(|(k, _)| *k));
+        readable
+    }
+
+    fn ask_kanji(&self, words: &[(char, String)]) -> Result<(), GradeError> {
+        let new: Vec<(char, String)> = {
+            let asked = self.kanji.lock().unwrap_or_else(|e| e.into_inner());
+            words.iter().filter(|(k, _)| !asked.contains_key(k)).cloned().collect()
+        };
+        if new.is_empty() {
+            return Ok(());
+        }
+        let found = self.client.kanji_states(&new)?;
+        let mut asked = self.kanji.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, _) in &new {
+            asked.entry(*k).or_insert(false);
+        }
+        for (k, states) in found {
+            if crate::gloss::studied(CardState::primary_of(&states)) {
+                asked.insert(k, true);
+            }
+        }
+        Ok(())
     }
 
     fn refresh(&self, words: &[Word]) -> Result<(), GradeError> {

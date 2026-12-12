@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Alessandro La Conca
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io::Read;
 use std::path::Path;
+use std::sync::OnceLock;
 
 use rusqlite::{Connection, OpenFlags, params};
 use serde::Deserialize;
@@ -219,12 +221,14 @@ impl<'de, P: FnMut(usize)> Visitor<'de> for Words<'_, P> {
 
 pub struct Jmdict {
     conn: Connection,
+    // For `words_of_kanji`, read from the whole dictionary the first time it is asked.
+    by_kanji: OnceLock<HashMap<char, Vec<String>>>,
 }
 
 impl Jmdict {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        Ok(Jmdict { conn })
+        Ok(Jmdict { conn, by_kanji: OnceLock::new() })
     }
 
     pub fn meta(&self, key: &str) -> Option<String> {
@@ -251,6 +255,38 @@ impl Jmdict {
         })
         .map(|rows| rows.flatten().collect())
         .unwrap_or_default()
+    }
+
+    // Up to `per` common forms for each kanji whose only kanji it is (泣 → 泣く), shortest first:
+    // the dictionary marks words common but doesn't rank them.
+    pub fn words_of_kanji(&self, kanji: &[char], per: usize) -> Vec<(char, String)> {
+        let by_kanji = self.by_kanji.get_or_init(|| self.common_forms_by_kanji());
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for k in kanji.iter().filter(|k| seen.insert(**k)) {
+            let forms = by_kanji.get(k).map(Vec::as_slice).unwrap_or_default();
+            out.extend(forms.iter().take(per).map(|f| (*k, f.clone())));
+        }
+        out
+    }
+
+    // Every common form of more than one char with a single kanji, by that kanji, shortest first.
+    fn common_forms_by_kanji(&self) -> HashMap<char, Vec<String>> {
+        let mut found: HashMap<char, Vec<String>> = HashMap::new();
+        let Ok(mut st) = self.conn.prepare_cached("SELECT DISTINCT surface FROM form WHERE common = 1") else { return found };
+        let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) else { return found };
+        for surface in rows.flatten() {
+            let mut only = surface.chars().filter(|c| crate::gloss::is_real_kanji(*c));
+            if let (Some(k), None) = (only.next(), only.next())
+                && surface.chars().count() > 1
+            {
+                found.entry(k).or_default().push(surface);
+            }
+        }
+        for forms in found.values_mut() {
+            forms.sort_by(|a, b| a.chars().count().cmp(&b.chars().count()).then_with(|| a.cmp(b)));
+        }
+        found
     }
 
     pub fn entry(&self, id: u32) -> Option<Entry> {

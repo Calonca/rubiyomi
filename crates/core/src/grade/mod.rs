@@ -82,6 +82,15 @@ pub trait Grader: Send + Sync {
         crate::gloss::Readable::new()
     }
 
+    // Asks, in one go for them all, whether these words standing for a kanji (the kanji alone,
+    // or a common word whose only kanji it is) are studied, for the next `readable_kanji`. Only
+    // for a service that tells states just of the words asked for: a synced deck already holds
+    // every word.
+    fn ask_kanji(&self, words: &[(char, String)]) -> Result<(), GradeError> {
+        let _ = words;
+        Ok(())
+    }
+
     // Asks for fresh states of these words, for the next `states`.
     fn refresh(&self, words: &[Word]) -> Result<(), GradeError> {
         let _ = words;

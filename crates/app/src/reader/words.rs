@@ -10,7 +10,7 @@ use std::sync::Arc;
 use nsh_core::prelude::*;
 use rubiyomi_core::cards::CardState;
 use rubiyomi_core::finder::{Finder, ParserClient, Word, words_tag};
-use rubiyomi_core::gloss::{Gloss, Readable, add_kanji, chapter_chars, glosses, still_unread, studied};
+use rubiyomi_core::gloss::{Gloss, Readable, add_kanji, chapter_chars, glosses, kanji_to_ask, still_unread, studied};
 use rubiyomi_core::grade::{Grader, StateMap};
 use rubiyomi_core::settings::{CustomColours, PageSettings, WordColours, WordPalette};
 use rubiyomi_core::text::Chapter;
@@ -372,6 +372,15 @@ impl ReaderState {
             let asked = blocking(move || {
                 if let Err(e) = grader.refresh(&words) {
                     log::warn!("asking for card states: {e}");
+                }
+                if let Some(c) = &chapter {
+                    let unread = kanji_to_ask(&chapter_chars(c), &grader.readable_kanji());
+                    let mut asked: Vec<(char, String)> = unread.iter().map(|k| (*k, k.to_string())).collect();
+                    // Most verb and adjective stems are no word alone: their commonest words stand for them.
+                    asked.extend(finder.as_deref().map(|f| f.words_of_kanji(&unread, 2)).unwrap_or_default());
+                    if let Err(e) = grader.ask_kanji(&asked) {
+                        log::warn!("asking for the kanji's states: {e}");
+                    }
                 }
                 let states = grader.states(&words);
                 let glosses = chapter.map(|c| english(&c, &words, &states, Some(&*grader), finder.as_deref())).unwrap_or_default();
