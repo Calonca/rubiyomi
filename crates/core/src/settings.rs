@@ -12,6 +12,7 @@ use crate::library::fsutil::{read_json_or_default, write_json};
 use crate::platform::Platform;
 
 const JPDB_KEY: &str = "jpdb-key";
+const JITEN_KEY: &str = "jiten-key";
 const ANKI_KEY: &str = "anki-key";
 const WANIKANI_TOKEN: &str = "wanikani-token";
 
@@ -25,15 +26,17 @@ pub enum ReviewSource {
     // After Anki: the settings' segmented control is indexed by this order.
     #[serde(rename = "wanikani")]
     WaniKani,
+    Jiten,
 }
 
-// Who finds the words in the text: the dictionaries on the device, or jpdb.io.
+// Who finds the words in the text: the dictionaries on the device, jpdb.io, or jiten.moe.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Parser {
     #[default]
     Device,
     Jpdb,
+    Jiten,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,8 @@ pub struct Settings {
     pub jpdb_key: String,
     pub jpdb_deck: String,
     pub jpdb_deck_name: String,
+    #[serde(skip)]
+    pub jiten_key: String,
     pub anki_url: String,
     #[serde(skip)]
     pub anki_key: String,
@@ -62,6 +67,7 @@ impl Settings {
     pub fn load(platform: &dyn Platform) -> Self {
         let mut me: Settings = read_json_or_default(&Self::path(&platform.data_dir()));
         me.jpdb_key = platform.secret(JPDB_KEY).unwrap_or_default();
+        me.jiten_key = platform.secret(JITEN_KEY).unwrap_or_default();
         me.anki_key = platform.secret(ANKI_KEY).unwrap_or_default();
         me.wanikani_token = platform.secret(WANIKANI_TOKEN).unwrap_or_default();
         me
@@ -70,6 +76,7 @@ impl Settings {
     pub fn save(&self, platform: &dyn Platform) -> Result<(), String> {
         write_json(&Self::path(&platform.data_dir()), self).map_err(|e| e.to_string())?;
         platform.set_secret(JPDB_KEY, self.jpdb_key.trim())?;
+        platform.set_secret(JITEN_KEY, self.jiten_key.trim())?;
         platform.set_secret(ANKI_KEY, self.anki_key.trim())?;
         platform.set_secret(WANIKANI_TOKEN, self.wanikani_token.trim())
     }
@@ -104,6 +111,7 @@ mod tests {
     fn keys_never_reach_the_file() {
         let s = Settings {
             jpdb_key: "secret-jpdb".into(),
+            jiten_key: "secret-jiten".into(),
             anki_key: "secret-anki".into(),
             wanikani_token: "secret-wk".into(),
             jpdb_deck: "5".into(),

@@ -220,6 +220,7 @@ impl JpdbClient {
                                 .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
                                 .unwrap_or_default(),
                             jmdict_id: v.first()?.as_u64().and_then(|id| u32::try_from(id).ok()),
+                            reading_index: None,
                             ruby: furigana(t.get(3)),
                         })
                     })

@@ -9,9 +9,8 @@ use std::sync::Arc;
 
 use nsh_core::prelude::*;
 use rubiyomi_core::cards::CardState;
-use rubiyomi_core::finder::{Finder, Word, jpdb_words_tag, words_tag};
+use rubiyomi_core::finder::{Finder, ParserClient, Word, words_tag};
 use rubiyomi_core::grade::{Grader, StateMap};
-use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::settings::{CustomColours, PageSettings, WordColours, WordPalette};
 use rubiyomi_core::text::Chapter;
 use rubiyomi_core::theme::Color;
@@ -129,14 +128,14 @@ impl Colours {
     }
 }
 
-// A chapter's words, from jpdb.io when it parses, else from the finder on the device; and
-// why jpdb.io failed, as words found by the fallback aren't saved.
-pub fn find_words(chapter: &Chapter, finder: Option<&Finder>, parser: Option<&JpdbClient>) -> (Vec<Word>, Option<String>) {
-    let failed = match parser.map(|p| p.chapter_words(chapter)) {
-        Some(Ok(words)) => return (words, None),
-        Some(Err(e)) => {
-            log::warn!("jpdb.io couldn't parse the chapter: {e}");
-            Some(e.to_string())
+// A chapter's words, from jpdb.io or jiten.moe when one parses, else from the finder on the
+// device; and what failed, as words found by the fallback aren't saved.
+pub fn find_words(chapter: &Chapter, finder: Option<&Finder>, parser: Option<&ParserClient>) -> (Vec<Word>, Option<String>) {
+    let failed = match parser.map(|p| (p.name(), p.chapter_words(chapter))) {
+        Some((_, Ok(words))) => return (words, None),
+        Some((name, Err(e))) => {
+            log::warn!("{name} couldn't parse the chapter: {e}");
+            Some(format!("{name} couldn't find the words ({e})"))
         }
         None => None,
     };
@@ -267,7 +266,7 @@ impl ReaderState {
             if let Some(e) = failed
                 && !state.words.told_failed.replace(true)
             {
-                snackbar(format!("jpdb.io couldn't find the words ({e}), so this device did. See Settings → Parsing."));
+                snackbar(format!("{e}, so this device did. See Settings → Parsing."));
             }
             let words = colours.words.clone();
             state.words.colours.set(Some(Rc::new(colours)));
@@ -276,10 +275,11 @@ impl ReaderState {
         });
     }
 
-    // What the words of a chapter are cached under: jpdb.io's tag when it parses, else the finder's.
-    fn words_tag_for(&self, parser: Option<&JpdbClient>) -> Option<String> {
+    // What the words of a chapter are cached under: the parser's tag when one parses, else the
+    // finder's.
+    fn words_tag_for(&self, parser: Option<&ParserClient>) -> Option<String> {
         match parser {
-            Some(_) => Some(jpdb_words_tag()),
+            Some(p) => Some(p.words_tag()),
             None => self.shared.dicts.installed().map(|v| words_tag(&v)),
         }
     }
@@ -307,7 +307,7 @@ impl ReaderState {
     }
 
     // Finds and saves the next chapter's words while this one is read.
-    fn prefetch(&self, next: usize, finder: Option<Arc<Finder>>, parser: Option<Arc<JpdbClient>>) {
+    fn prefetch(&self, next: usize, finder: Option<Arc<Finder>>, parser: Option<Arc<ParserClient>>) {
         if next >= self.meta.chapters.len() || !self.words.prefetched.borrow_mut().insert(next) {
             return;
         }

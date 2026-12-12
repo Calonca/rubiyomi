@@ -12,7 +12,7 @@ use std::time::Instant;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition};
 use rubiyomi_core::cards::CardState;
-use rubiyomi_core::finder::{Finder, Word, jpdb_words_tag};
+use rubiyomi_core::finder::{Finder, Word};
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::history::Place;
 use rubiyomi_core::platform::Platform;
@@ -347,9 +347,9 @@ impl ReaderState {
         let block_start = chapter.block_start(block);
         let local = offset.saturating_sub(block_start);
         let index = self.index.get_untracked();
-        let parsed = self.shared.parser.get_untracked().and_then(|_| {
-            let colours =
-                self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(&*jpdb_words_tag()))?;
+        let parsed = self.shared.parser.get_untracked().and_then(|p| {
+            let tag = p.words_tag();
+            let colours = self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(tag.as_str()))?;
             let w = colours.word_at(offset).filter(|w| w.start >= block_start)?;
             Some(Word { start: w.start - block_start, ..w.clone() })
         });
@@ -515,7 +515,7 @@ impl ReaderState {
         let grade = |v: u8| grader.grades().iter().find(|b| b.value == v).map_or("", |b| b.label).to_lowercase();
         let done = match &action {
             Action::Grade(v) => format!("Graded {}.", grade(*v)),
-            Action::Add => format!("Added to {}.", grader.deck_name().unwrap_or_default()),
+            Action::Add => grader.deck_name().map_or_else(|| "Added.".to_owned(), |deck| format!("Added to {deck}.")),
             Action::Act(what) => format!("{what}: done."),
             Action::Open(_) => String::new(),
         };
@@ -650,8 +650,9 @@ fn options_face(state: &ReaderState, word: &Word, card: Option<CardState>, busy:
         None => g.name().to_owned(),
     };
     face = face.child(text(on).text_size(px(11.0)).pt_2().text_color(c(s.on_surface_variant)));
-    if let Some(deck) = g.deck_name() {
-        face = face.child(tile(glyph::ADD, format!("Add to {deck}"), s, !busy, act(Action::Add)));
+    if g.can_add() {
+        let label = g.deck_name().map_or_else(|| "Add as a card".to_owned(), |deck| format!("Add to {deck}"));
+        face = face.child(tile(glyph::ADD, label, s, !busy, act(Action::Add)));
     }
     for &a in g.actions() {
         let mark = match a {

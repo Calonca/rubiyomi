@@ -2,10 +2,10 @@
 
 <img src="art/icon-512.png" width="128" alt="Rubiyomi">
 
-A reader for Japanese EPUB books. Words are coloured by your Anki or jpdb.io
-cards, so you see at a glance what you know; tap one for its reading and
-meanings, and grade or add its card without leaving the page. The dictionary
-is built in and works offline.
+A reader for Japanese EPUB books. Words are coloured by your Anki, jpdb.io or
+jiten.moe cards, so you see at a glance what you know; tap one for its reading
+and meanings, and grade or add its card without leaving the page. The
+dictionary is built in and works offline.
 
 https://github.com/user-attachments/assets/8972f027-74fc-486b-8b44-a324bd0987c4
 
@@ -73,22 +73,22 @@ Please keep it installed for two weeks, and report what breaks in the
 ## Features
 
 - **Your cards on the page.** Words are coloured by your cards on Anki
-  (AnkiDroid or AnkiConnect) or jpdb.io, or by their stage on WaniKani, so
-  you see at a glance what you already know. Due WaniKani words can be
-  reviewed from the word card.
+  (AnkiDroid or AnkiConnect), jpdb.io or jiten.moe, or by their stage on
+  WaniKani, so you see at a glance what you already know. Due WaniKani words
+  can be reviewed from the word card.
 - **Tap a word** for its reading and meanings, and grade, add or suspend its
   card without leaving the page. The card is placed so it doesn't cover the
   sentence you're reading; tap another word to move it there, or the same
   word to close it.
 - **Works offline.** The dictionary (JMdict, English) is included, and words
-  are found on the device. You can also have jpdb.io split the text, under
-  Settings → Parsing.
+  are found on the device. You can also have jpdb.io or jiten.moe split the
+  text, under Settings → Parsing.
 - **Pages your way.** Vertical or horizontal text, serif or sans, text size
   and line height, light, sepia, grey, dark, black and ocean themes.
 - **Furigana over every word.** Readings from the dictionary (or from jpdb.io
-  when it splits the text) stand over each word's kanji, in the word's colour;
-  or keep the book's own, or hide them. Pages slide under your finger as you swipe;
-  on a computer the arrow keys turn them.
+  or jiten.moe when one splits the text) stand over each word's kanji, in the
+  word's colour; or keep the book's own, or hide them. Pages slide under your
+  finger as you swipe; on a computer the arrow keys turn them.
 - **Where you are.** A tap shows how far you are in the chapter and in the
   book, and the library shows each book's cover with its progress. The app
   reopens the last book where you left it.

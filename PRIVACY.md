@@ -1,6 +1,6 @@
 # Rubiyomi privacy policy
 
-Last updated: 23 November 2026.
+Last updated: 12 December 2026.
 
 Rubiyomi collects no data. It has no account, no analytics, no ads and no
 crash reporting, and its author receives nothing from it.
@@ -13,7 +13,7 @@ your device. Uninstalling the app deletes them. If you have Android's backup
 turned on, it may include them in your own Google backup; your keys are kept
 out of it.
 
-Your jpdb.io API key, AnkiConnect key and WaniKani token are stored encrypted, with a key
+Your jpdb.io and jiten.moe API keys, AnkiConnect key and WaniKani token are stored encrypted, with a key
 held in the Android Keystore (on Linux, in the desktop's secret service; on
 Windows, in the Credential Manager). Without a secret service on Linux a key
 is not kept at all, and you are asked for it again.
@@ -46,6 +46,15 @@ on its own:
 - **jpdb.io parsing.** If you choose jpdb.io under Settings → Parsing,
   Rubiyomi sends your API key and the text of each chapter you open to
   jpdb.io, once per chapter, to find its words.
+- **jiten.moe.** If you choose jiten.moe for reviews, Rubiyomi sends your API
+  key to jiten.moe to download your cards, which are kept on the device to
+  colour words, and the words of the chapter you are reading, to colour them
+  by your cards. When you grade, add, blacklist or never-forget a word, it
+  sends that word and the review, and the word's sentence when the word must
+  be found in it. jiten.moe's own privacy policy applies to what it receives.
+- **jiten.moe parsing.** If you choose jiten.moe under Settings → Parsing,
+  Rubiyomi sends your API key and the text of each chapter you open to
+  jiten.moe, once per chapter, to find its words.
 - **Anki.** If you choose Anki, Rubiyomi reads and writes your cards through
   AnkiDroid on the same phone (with the permission you grant), or through
   AnkiConnect at the address you enter on a computer. Nothing goes to a server
@@ -58,16 +67,16 @@ on its own:
 - **Selected text.** If you choose Translate, Share or another app's action for
   text you selected on Android, that text goes to that app, whose own privacy
   policy applies.
-- **Links.** "Open on jpdb.io", "Open on WaniKani" and other links open in your browser.
+- **Links.** "Open on jpdb.io", "Open on jiten.moe", "Open on WaniKani" and other links open in your browser.
 
-The dictionary is bundled with the app, so unless you choose jpdb.io for
-parsing, looking words up never uses the internet.
+The dictionary is bundled with the app, so unless you choose jpdb.io or
+jiten.moe for parsing, looking words up never uses the internet.
 
 Settings → Privacy policy opens this page.
 
 ## Permissions
 
-- *Internet*: only for jpdb.io, WaniKani or AnkiConnect, as above.
+- *Internet*: only for jpdb.io, jiten.moe, WaniKani or AnkiConnect, as above.
 - *AnkiDroid database*: only if you choose Anki on the phone.
 
 ## Contact

@@ -4,7 +4,7 @@
 use nsh_base::{ColorChannel, ColorPickerEvent, color_area, color_field, color_picker, color_slider};
 use nsh_core::prelude::*;
 use rubiyomi_core::cards::CardState;
-use rubiyomi_core::grade::{anki, jpdb, wanikani};
+use rubiyomi_core::grade::{anki, jiten, jpdb, wanikani};
 use rubiyomi_core::settings::{CustomColours, PageSettings, PageTheme, ReviewSource, WordColours, WordPalette};
 use rubiyomi_core::theme::{Color, Scheme};
 
@@ -38,10 +38,11 @@ const READABLE: f64 = 3.0;
 const SAMPLES: [CardState; 6] =
     [CardState::Known, CardState::New, CardState::Due, CardState::Failed, CardState::NotInDeck, CardState::Blacklisted];
 
-const SERVICES: [(ReviewSource, &str, &[CardState]); 3] = [
+const SERVICES: [(ReviewSource, &str, &[CardState]); 4] = [
     (ReviewSource::Jpdb, "jpdb.io", jpdb::STATES),
     (ReviewSource::Anki, "Anki", anki::STATES),
     (ReviewSource::WaniKani, "WaniKani", wanikani::STATES),
+    (ReviewSource::Jiten, "jiten.moe", jiten::STATES),
 ];
 
 fn services_for(connected: ReviewSource) -> Vec<(ReviewSource, &'static str, &'static [CardState])> {
@@ -382,8 +383,8 @@ mod tests {
     #[test]
     fn the_connected_service_comes_first() {
         let order = |source| services_for(source).iter().map(|(_, name, _)| *name).collect::<Vec<_>>();
-        assert_eq!(order(ReviewSource::None), ["jpdb.io", "Anki", "WaniKani"]);
-        assert_eq!(order(ReviewSource::WaniKani), ["WaniKani", "jpdb.io", "Anki"]);
+        assert_eq!(order(ReviewSource::None), ["jpdb.io", "Anki", "WaniKani", "jiten.moe"]);
+        assert_eq!(order(ReviewSource::WaniKani), ["WaniKani", "jpdb.io", "Anki", "jiten.moe"]);
     }
 
     #[test]
