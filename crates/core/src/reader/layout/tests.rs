@@ -78,3 +78,51 @@ fn an_overhanging_reading_leaves_its_word_alone() {
     assert_eq!(reading.x + reading.w / 2.0, 20.0);
     assert!(reading.w > 40.0);
 }
+
+#[test]
+fn a_swapped_stem_is_one_glyph_and_its_ending_stays() {
+    // 芥川龍之介「羅生門」, public domain, from Aozora Bunko: 下人は待っていた.
+    let text = "下人は待っていた";
+    let runs = crate::reader::runs::with_swaps(&[Run { start: 0, len: 8, ..Run::default() }], &[(3, 1, "wait".into())]);
+    for vertical in [false, true] {
+        let cfg = LayoutConfig { vertical, width: 400.0, height: 400.0, font_size: 20.0, ..LayoutConfig::default() };
+        let page = &layout(&[LayoutBlock::Text { block: 0, start: 10, text, runs: &runs, heading: false }], &cfg, &FixedMeasure)[0];
+        let shown: Vec<(&str, usize, usize, bool)> = page.glyphs.iter().map(|g| (g.text.as_str(), g.offset, g.len, g.gloss)).collect();
+        assert_eq!(&shown[2..5], [("は", 12, 1, false), ("wait", 13, 1, true), ("っ", 14, 1, false)], "vertical {vertical}");
+        let english = &page.glyphs[3];
+        assert_eq!(english.form, if vertical { Form::Rotated } else { Form::Upright });
+        let room = if vertical {
+            page.glyphs[4].rect.y - page.glyphs[2].rect.bottom()
+        } else {
+            page.glyphs[4].rect.x - page.glyphs[2].rect.right()
+        };
+        assert!(room > FixedMeasure.advance("wait", 20.0 * GLOSS_SCALE), "air on either side: {room}");
+        assert_eq!((page.start, page.end), (10, 18));
+    }
+}
+
+// 芥川龍之介「羅生門」, public domain, from Aozora Bunko: 下人は待っていた.
+#[test]
+fn long_english_in_place_goes_on_to_the_next_lines() {
+    let text = "下人は待っていた";
+    let long = "staying somewhere until something or somebody comes, uncharacteristicallyuninterrupted";
+    let runs = crate::reader::runs::with_swaps(&[Run { start: 0, len: 8, ..Run::default() }], &[(3, 1, long.into())]);
+    for vertical in [false, true] {
+        let cfg = LayoutConfig { vertical, paginated: true, width: 200.0, height: 200.0, font_size: 20.0, ..LayoutConfig::default() };
+        let pages = layout(&[LayoutBlock::Text { block: 0, start: 10, text, runs: &runs, heading: false }], &cfg, &FixedMeasure);
+        let glyphs: Vec<&PlacedGlyph> = pages.iter().flat_map(|p| &p.glyphs).collect();
+        for g in &glyphs {
+            let end = if vertical { g.rect.bottom() } else { g.rect.right() };
+            assert!(end <= 200.0 + 0.01, "{:?} ends at {end}, vertical {vertical}", g.text);
+            let extent = if vertical { g.rect.h } else { g.rect.w };
+            let size = if g.gloss { 20.0 * GLOSS_SCALE } else { 20.0 };
+            assert!(FixedMeasure.advance(&g.text, size) <= extent + 0.01, "{:?} is cut, vertical {vertical}", g.text);
+        }
+        let english: Vec<&&PlacedGlyph> = glyphs.iter().filter(|g| g.gloss).collect();
+        let shown: String = english.iter().map(|g| g.text.as_str()).collect();
+        assert_eq!(shown.replace(' ', ""), long.replace(' ', ""), "all of it shows");
+        assert!(english.iter().all(|g| g.offset == 13), "a tap on any of it finds the word");
+        assert_eq!(english.iter().map(|g| g.len).sum::<usize>(), 1, "together they stand for the stem once");
+        assert!(glyphs.windows(2).all(|w| w[0].offset + w[0].len == w[1].offset), "nothing between them to copy");
+    }
+}

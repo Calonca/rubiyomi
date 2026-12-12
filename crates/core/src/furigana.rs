@@ -121,7 +121,7 @@ pub fn on_page(page: &Page, words: &[Word], cfg: &LayoutConfig, measure: &dyn Me
 pub(crate) fn glyphs_by_offset(page: &Page) -> HashMap<usize, &PlacedGlyph> {
     let mut at: HashMap<usize, &PlacedGlyph> = HashMap::new();
     for g in &page.glyphs {
-        for offset in g.offset..g.offset + g.len.max(1) {
+        for offset in g.offset..g.offset + g.len {
             at.insert(offset, g);
         }
     }

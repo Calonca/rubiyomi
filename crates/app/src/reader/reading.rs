@@ -92,7 +92,7 @@ impl Reading {
 impl ReaderState {
     // What reading a page adds to the stats: its characters, and its words with how many are unknown.
     fn page_read(&self, page: &Page) -> Day {
-        let chars = page.glyphs.iter().filter(|g| !g.text.trim().is_empty()).map(|g| g.len.max(1) as u64).sum::<u64>();
+        let chars = page.glyphs.iter().filter(|g| !g.text.trim().is_empty()).map(|g| g.len as u64).sum::<u64>();
         let mut day = Day { chars, ..Day::default() };
         let index = self.index.get_untracked();
         if let Some(c) = self.words.colours.get_untracked().filter(|c| c.index == index)

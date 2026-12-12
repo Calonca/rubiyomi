@@ -7,7 +7,7 @@ use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
 
 use nsh_core::prelude::*;
-use rubiyomi_core::reader::layout::{Form, Measure, Page, PlacedGlyph, PlacedRuby, Rect};
+use rubiyomi_core::reader::layout::{Form, GLOSS_SCALE, Measure, Page, PlacedGlyph, PlacedRuby, Rect};
 use rubiyomi_core::theme::Color;
 
 use super::words::{Ink, spans};
@@ -25,6 +25,8 @@ pub struct Line {
     pub form: Form,
     // What core's justification adds between characters.
     pub spacing: f32,
+    // A word's English, or a piece of it.
+    pub gloss: bool,
 }
 
 fn starting(g: &PlacedGlyph) -> Line {
@@ -38,6 +40,7 @@ fn starting(g: &PlacedGlyph) -> Line {
         joins_next: false,
         form: g.form,
         spacing: 0.0,
+        gloss: g.gloss,
     }
 }
 
@@ -59,7 +62,8 @@ pub fn lines(page: &Page) -> Vec<Line> {
     };
     for g in &page.glyphs {
         match lines.last_mut() {
-            Some(line) if line.block == g.block && line.rect.y == g.rect.y => {
+            // A word's English is set apart, in its own style.
+            Some(line) if line.block == g.block && line.rect.y == g.rect.y && !line.gloss && !g.gloss => {
                 line.text.push_str(&g.text);
                 line.rect.w = g.rect.right() - line.rect.x;
                 line.len = g.offset + g.len - line.offset;
@@ -233,10 +237,27 @@ fn row_content(line: Line, style: &PageStyle, ink: InkOf) -> Text {
     runs.into_iter().fold(row_text(String::new(), line.size, style.family, style.ink), |out, (run, ink)| out.child(span(run, ink)))
 }
 
+// A word's English: not the book's text, so it is set smaller and slanted, in its word's colour.
+fn english(out: Text, size: f32, ink: Ink, style: &PageStyle) -> Text {
+    out.text_size(px(size * GLOSS_SCALE)).italic().text_color(ink.colour.map_or(style.ink, c))
+}
+
 fn row(line: Line, follows: bool, style: &PageStyle, ink: InkOf, on_tap: &PageTap) -> AnyElement {
-    let at = LineBox::row(&line);
+    let mut at = LineBox::row(&line);
     let spacing = line.spacing;
-    tappable(row_content(line, style, ink), at, on_tap)
+    let content = if line.gloss {
+        // Centred on its place, in the wider box.
+        at.x -= line.size / 2.0;
+        let (size, ink) = (line.size, ink(line.block, line.offset));
+        let out = english(row_text(line.text, size, style.family, style.ink), size, ink, style).text_center();
+        match ink.line {
+            Some(line) => out.underline().text_decoration_color(c(line)),
+            None => out,
+        }
+    } else {
+        row_content(line, style, ink)
+    };
+    tappable(content, at, on_tap)
         .absolute()
         .left(px(at.x))
         .top(px(at.y))
@@ -264,6 +285,7 @@ fn glyph(line: Line, follows: bool, style: &PageStyle, ink: InkOf, on_tap: &Page
         .number_of_lines(1)
         .allow_font_scaling(false)
         .text_center();
+    let out = if line.gloss { english(out, size, ink, style) } else { out };
     let out = tappable(out, at, on_tap).absolute().left(px(at.x)).top(px(at.y)).w(px(at.w)).h(px(at.h)).continues_text(follows);
     if at.rotated { out.rotate(radians(FRAC_PI_2)).into_element() } else { out.into_element() }
 }
@@ -466,7 +488,7 @@ mod tests {
 
     fn line(form: Form) -> Line {
         let rect = Rect { x: 100.0, y: 200.0, w: 20.0, h: 60.0 };
-        Line { text: "猫".to_owned(), rect, size: 20.0, block: 0, offset: 0, len: 1, joins_next: false, form, spacing: 0.0 }
+        Line { text: "猫".to_owned(), rect, size: 20.0, block: 0, offset: 0, len: 1, joins_next: false, form, spacing: 0.0, gloss: false }
     }
 
     #[test]
@@ -488,6 +510,7 @@ mod tests {
                 joins_next: false,
                 form,
                 spacing: 0.0,
+                gloss: false,
             };
             let at = LineBox::glyph(&line, 0.0, 0.0);
             assert!(at.w > line.rect.w, "{form:?}");
