@@ -3036,7 +3036,7 @@ dependencies = [
 
 [[package]]
 name = "rubiyomi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "env_logger",
  "keyring-core",
@@ -3055,7 +3055,7 @@ dependencies = [
 
 [[package]]
 name = "rubiyomi-core"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "chrono",
  "image",
@@ -4442,7 +4442,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "lindera-ipadic",
  "rubiyomi-core",

@@ -1,0 +1,5 @@
+• jiten.moe: words coloured from your jiten.moe cards, and added to it from the word card
+• English for words whose kanji you can't read yet: above the word or in its place (off by default)
+• Translate first in the selection menu
+• Kanji in their Japanese shapes whatever the phone's language
+• Blacklisted words green like known ones
