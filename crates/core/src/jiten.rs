@@ -154,10 +154,11 @@ impl JitenClient {
                     }
                     return serde_json::from_str::<Value>(&answer.body).map_err(|_| JitenError::Api("the answer wasn't JSON".into()));
                 }
-                // Parsing has a budget of characters a minute, so the wait can be most of one.
-                429 if !retried => {
+                // A wrong key or a spent parse budget asks for up to a minute: not worth holding the
+                // chapter for, as the device finds its words meanwhile.
+                429 if !retried && answer.retry_after.unwrap_or(2) <= 10 => {
                     retried = true;
-                    std::thread::sleep(Duration::from_secs(answer.retry_after.unwrap_or(2).clamp(1, 60)));
+                    std::thread::sleep(Duration::from_secs(answer.retry_after.unwrap_or(2).max(1)));
                 }
                 429 => return Err(JitenError::RateLimited),
                 status => return Err(api_error(status, &answer.body)),
@@ -538,6 +539,14 @@ mod tests {
         let v = Vocabulary { word_id: 1, reading_index: 0, spelling: String::new(), reading: String::new(), state: None };
         assert_eq!(client.state_of(&v), Err(JitenError::Auth));
         assert_eq!(client.parse(""), Err(JitenError::Api("The text field is required.".into())));
+    }
+
+    #[test]
+    fn a_long_wait_is_not_waited_for() {
+        let mock = Mock::new(|_| Ok(Response { status: 429, body: String::new(), retry_after: Some(60) }));
+        let client = JitenClient::with_transport("key", mock.clone());
+        assert_eq!(client.check(), Err(JitenError::RateLimited));
+        assert_eq!(mock.requests().len(), 1);
     }
 
     #[test]
