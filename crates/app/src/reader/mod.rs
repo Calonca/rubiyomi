@@ -21,7 +21,7 @@ use rubiyomi_core::gloss::Gloss;
 use rubiyomi_core::library::{BookId, BookMeta, Progress, fsutil::now};
 use rubiyomi_core::platform::Platform;
 use rubiyomi_core::reader::layout::{FixedMeasure, LayoutBlock, LayoutConfig, Page, PlacedRuby, layout, page_for_offset};
-use rubiyomi_core::reader::runs::{Run, book_runs};
+use rubiyomi_core::reader::runs::{Run, book_runs, with_swaps};
 use rubiyomi_core::settings::{English, Furigana, PageSettings, Typeface};
 use rubiyomi_core::text::{Block, Chapter, TextBlock};
 use rubiyomi_core::theme::Scheme;
@@ -75,10 +75,19 @@ fn config(width: f32, height: f32, p: &PageSettings) -> LayoutConfig {
     }
 }
 
-// Without the book's readings, the lines keep their room for the dictionary's.
-fn pages_of(chapter: &Chapter, cfg: &LayoutConfig, book_ruby: bool, measure: &NshMeasure) -> Vec<Page> {
+// Without the book's readings, the lines keep their room for the dictionary's. `swaps` are the
+// words shown in English in their place, in order.
+fn pages_of(chapter: &Chapter, cfg: &LayoutConfig, book_ruby: bool, swaps: &[Gloss], measure: &NshMeasure) -> Vec<Page> {
     let runs_of = |t: &TextBlock| if book_ruby { book_runs(t) } else { vec![Run { start: 0, len: t.char_len(), ..Run::default() }] };
-    let runs: Vec<Vec<Run>> = chapter.blocks.iter().map(|b| b.as_text().map(runs_of).unwrap_or_default()).collect();
+    let mut start = 0;
+    let mut runs: Vec<Vec<Run>> = Vec::with_capacity(chapter.blocks.len());
+    for b in &chapter.blocks {
+        let len = b.char_len();
+        let within = &swaps[swaps.partition_point(|g| g.start < start)..swaps.partition_point(|g| g.start < start + len)];
+        let here: Vec<(usize, usize, String)> = within.iter().map(|g| (g.start - start, g.stem, g.text.clone())).collect();
+        runs.push(b.as_text().map(|t| with_swaps(&runs_of(t), &here)).unwrap_or_default());
+        start += len;
+    }
     let mut start = 0;
     let mut blocks = Vec::with_capacity(chapter.blocks.len());
     for (i, b) in chapter.blocks.iter().enumerate() {
@@ -206,6 +215,8 @@ struct LaidFor {
     cfg: LayoutConfig,
     typeface: Typeface,
     book_ruby: bool,
+    // Which words are shown in English in place, told apart by a hash.
+    swaps: u64,
 }
 
 impl Laid {
@@ -320,14 +331,23 @@ impl ReaderState {
         }
     }
 
-    // The words shown in English and not tapped back.
+    // The words shown in English and not tapped back: in place of their stems, when so set.
+    // Reading it subscribes to them.
+    fn swaps(&self) -> Vec<Gloss> {
+        if self.shared.page.with(|p| p.english) != English::InPlace {
+            return Vec::new();
+        }
+        self.english_shown()
+    }
+
     fn english_shown(&self) -> Vec<Gloss> {
         let index = self.index.get_untracked();
         let Some(colours) = self.words.colours.get().filter(|c| c.index == index) else { return Vec::new() };
         self.words.revealed.with(|r| colours.glosses.iter().filter(|g| !r.contains(&g.start)).cloned().collect())
     }
 
-    // A tap on a word with its English over it shows its reading, before any look-up.
+    // A tap on a word with its English over it shows its reading, before any look-up. In place
+    // the word would take another length and move the line, so the tap opens its card at once.
     fn reveal(&self, offset: usize) -> bool {
         if self.shared.page.with_untracked(|p| p.english) != English::Above {
             return false;
@@ -371,12 +391,21 @@ impl ReaderState {
         if width <= 0.0 {
             return;
         }
-        let made_for = LaidFor { chapter: index, opening: self.opening.get(), cfg, typeface, book_ruby };
+        let swaps = self.swaps();
+        let swaps_hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for g in &swaps {
+                (g.start, g.stem, &g.text).hash(&mut h);
+            }
+            h.finish()
+        };
+        let made_for = LaidFor { chapter: index, opening: self.opening.get(), cfg, typeface, book_ruby, swaps: swaps_hash };
         if self.laid.with_untracked(|l| l.as_ref().is_some_and(|l| l.made_for == made_for)) {
             return;
         }
         let started = Instant::now();
-        let pages = pages_of(&chapter, &cfg, book_ruby, self.measure(typeface));
+        let pages = pages_of(&chapter, &cfg, book_ruby, &swaps, self.measure(typeface));
         log::info!("laid out chapter {index}: {} chars into {} pages in {:?}", chapter.char_len(), pages.len(), started.elapsed());
         // The word marked on the page shown, as after a look-up, stays in sight when the page is
         // laid out again, as on turning the phone; else the page's first line does.
@@ -611,19 +640,28 @@ fn page_row(state: &ReaderState, laid: &Rc<Laid>, at: usize) -> AnyElement {
     if english != English::Off
         && let Some(c) = &words
     {
-        readings_with_english(&mut readings, page, c, &state.english_shown(), &laid.cfg, state.measure(typeface));
+        readings_with_english(
+            &mut readings,
+            page,
+            c,
+            &state.english_shown(),
+            english == English::Above,
+            &laid.cfg,
+            state.measure(typeface),
+        );
     }
     rubiyomi_core::furigana::fit(&mut readings, &laid.cfg, state.measure(typeface));
     page_view(page, &readings, &style, &ink, on_tap, file_of).left(px(margin)).top(px(margin)).into_element()
 }
 
-// Over a word shown in English, its English stands where its reading would; a word tapped back
-// to Japanese gets its reading, if there's room for one.
+// Over a word shown in English, its English stands where its reading would, or, in place, no
+// reading at all; a word tapped back to Japanese gets its reading, if there's room for one.
 fn readings_with_english(
     readings: &mut Vec<PlacedRuby>,
     page: &Page,
     colours: &words::Colours,
     shown: &[Gloss],
+    above: bool,
     cfg: &LayoutConfig,
     measure: &NshMeasure,
 ) {
@@ -640,7 +678,9 @@ fn readings_with_english(
         .filter_map(|g| colours.word_at(g.start).cloned())
         .collect();
     readings.extend(rubiyomi_core::furigana::on_page(page, &revealed, cfg, &FixedMeasure));
-    readings.extend(rubiyomi_core::gloss::above(page, shown, cfg, measure));
+    if above {
+        readings.extend(rubiyomi_core::gloss::above(page, shown, cfg, measure));
+    }
 }
 
 fn next_chapter_row(state: &ReaderState, index: usize) -> AnyElement {
@@ -1230,7 +1270,7 @@ mod tests {
     #[test]
     fn opening_a_chapter_again_is_a_new_layout_that_lands_on_its_start() {
         let pages = vec![Page { start: 0, end: 10, ..Page::default() }, Page { start: 10, end: 20, ..Page::default() }];
-        let shown = LaidFor { chapter: 3, opening: 1, cfg: LayoutConfig::default(), typeface: Typeface::Sans, book_ruby: true };
+        let shown = LaidFor { chapter: 3, opening: 1, cfg: LayoutConfig::default(), typeface: Typeface::Sans, book_ruby: true, swaps: 0 };
         assert_ne!(shown, LaidFor { opening: 2, ..shown });
         assert_eq!(landing(&pages, Place::Offset(0)), (0, Place::Offset(0)));
     }

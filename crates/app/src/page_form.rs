@@ -104,8 +104,8 @@ pub fn form(
         ))
         .child(ui::segmented(
             Some("English for unread kanji"),
-            &["Off", "Above"],
-            &[English::Off, English::Above],
+            &["Off", "Above", "In place"],
+            &[English::Off, English::Above, English::InPlace],
             move || page.with(|p| p.english),
             move |v| page.update(|p| p.english = v),
         ))
@@ -114,7 +114,7 @@ pub fn form(
             ui::hint(if no_source {
                 "Needs a reviews service, which tells the kanji you can read: choose one in Settings → Reviews."
             } else {
-                "Words with a kanji you haven't studied show their English above them; a tap shows the reading first."
+                "Words with a kanji you haven't studied show their English: in place, a tap opens the card; above, a tap shows the reading first."
             })
             .into_element()
         }))

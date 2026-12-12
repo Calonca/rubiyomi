@@ -165,13 +165,15 @@ pub enum Furigana {
     Dictionary,
 }
 
-// English for the words with a kanji not read yet: none, or small over the word where furigana go.
+// English for the words with a kanji not read yet: none, small over the word where furigana go,
+// or in place of the word's stem.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum English {
     #[default]
     Off,
     Above,
+    InPlace,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
