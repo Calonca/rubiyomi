@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-fast}
 case $mode in fast|release) ;; *) echo "usage: tool/android.sh [fast|release]" >&2; exit 2;; esac
 # One more for every build that goes to the Play Store.
-version_code=8
+version_code=9
 min_sdk=28
 target_sdk=36
 bundletool_version=1.18.3
