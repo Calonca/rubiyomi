@@ -9,6 +9,7 @@ use nsh::jni::objects::{GlobalRef, JClass, JFloatArray, JObject, JString};
 use nsh::jni::sys::jlong;
 use nsh::jni::{JNIEnv, JavaVM, errors};
 use rubiyomi_core::grade::GradeError;
+use rubiyomi_core::grade::anki::apps::AnkiApp;
 use rubiyomi_core::grade::anki::{AnkiBackend, Note};
 use serde_json::{Value, json};
 
@@ -127,8 +128,11 @@ pub fn open_url(url: &str) -> bool {
     .unwrap_or(false)
 }
 
-pub fn request_anki_permission() {
-    with_bridge("requestAnkiPermission", |env, class| env.call_static_method(class, "requestAnkiPermission", "()V", &[]).map(|_| ()));
+pub fn request_anki_permission(app: &AnkiApp) {
+    with_bridge("requestAnkiPermission", |env, class| {
+        let package = env.new_string(app.package)?;
+        env.call_static_method(class, "requestAnkiPermission", "(Ljava/lang/String;)V", &[(&package).into()]).map(|_| ())
+    });
 }
 
 pub fn permission_answer() -> Option<bool> {
@@ -139,30 +143,29 @@ pub fn permission_answer() -> Option<bool> {
     }
 }
 
-fn anki_call(method: &str, args: &Value) -> Result<Value, GradeError> {
+fn anki_call(app: &AnkiApp, method: &str, args: &Value) -> Result<Value, GradeError> {
     let answer = with_bridge("ankiCall", |env, class| {
-        let (m, j) = (env.new_string(method)?, env.new_string(args.to_string())?);
-        let v = env
-            .call_static_method(class, "ankiCall", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;", &[(&m).into(), (&j).into()])?
-            .l()?;
+        let (p, m, j) = (env.new_string(app.package)?, env.new_string(method)?, env.new_string(args.to_string())?);
+        let signature = "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;";
+        let v = env.call_static_method(class, "ankiCall", signature, &[(&p).into(), (&m).into(), (&j).into()])?.l()?;
         Ok(String::from(env.get_string(&JString::from(v))?))
     })
-    .ok_or_else(|| GradeError::Other("AnkiDroid couldn't be asked".into()))?;
-    let json: Value = serde_json::from_str(&answer).map_err(|_| GradeError::Other("AnkiDroid's answer wasn't JSON".into()))?;
+    .ok_or_else(|| GradeError::Other(format!("{} couldn't be asked", app.name)))?;
+    let json: Value = serde_json::from_str(&answer).map_err(|_| GradeError::Other(format!("{}'s answer wasn't JSON", app.name)))?;
     match json.get("error").and_then(Value::as_str) {
         Some("permission") => Err(GradeError::PermissionDenied),
-        Some("missing") => Err(GradeError::NotFound("AnkiDroid isn't installed".into())),
-        Some(_) => Err(GradeError::Other(format!("AnkiDroid: {}", json.get("message").and_then(Value::as_str).unwrap_or("failed")))),
+        Some("missing") => Err(GradeError::NotFound(format!("{} isn't installed", app.name))),
+        Some(_) => Err(GradeError::Other(format!("{}: {}", app.name, json.get("message").and_then(Value::as_str).unwrap_or("failed")))),
         None => Ok(json.get("ok").cloned().unwrap_or(Value::Null)),
     }
 }
 
-pub fn anki_status() -> Option<(bool, bool)> {
-    let s = anki_call("status", &json!({})).ok()?;
+pub fn anki_status(app: &AnkiApp) -> Option<(bool, bool)> {
+    let s = anki_call(app, "status", &json!({})).ok()?;
     Some((s["installed"].as_bool().unwrap_or(false), s["permission"].as_bool().unwrap_or(false)))
 }
 
-pub struct AnkiDroid;
+pub struct AnkiDroid(pub &'static AnkiApp);
 
 fn strings(v: &Value) -> Vec<String> {
     v.as_array().map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_owned)).collect()).unwrap_or_default()
@@ -170,44 +173,44 @@ fn strings(v: &Value) -> Vec<String> {
 
 impl AnkiBackend for AnkiDroid {
     fn decks(&self) -> Result<Vec<String>, GradeError> {
-        Ok(strings(&anki_call("decks", &json!({}))?))
+        Ok(strings(&anki_call(self.0, "decks", &json!({}))?))
     }
 
     fn note_types(&self) -> Result<Vec<String>, GradeError> {
-        Ok(strings(&anki_call("noteTypes", &json!({}))?))
+        Ok(strings(&anki_call(self.0, "noteTypes", &json!({}))?))
     }
 
     fn fields(&self, note_type: &str) -> Result<Vec<String>, GradeError> {
-        Ok(strings(&anki_call("fields", &json!({ "noteType": note_type }))?))
+        Ok(strings(&anki_call(self.0, "fields", &json!({ "noteType": note_type }))?))
     }
 
     fn find_notes(&self, query: &str) -> Result<Vec<u64>, GradeError> {
-        let v = anki_call("findNotes", &json!({ "query": query }))?;
+        let v = anki_call(self.0, "findNotes", &json!({ "query": query }))?;
         Ok(v.as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default())
     }
 
     fn notes(&self, ids: &[u64]) -> Result<Vec<Note>, GradeError> {
-        let v = anki_call("notes", &json!({ "ids": ids }))?;
+        let v = anki_call(self.0, "notes", &json!({ "ids": ids }))?;
         Ok(v.as_array().into_iter().flatten().filter_map(|n| Some(Note { id: n["id"].as_u64()?, fields: strings(&n["fields"]) })).collect())
     }
 
     fn suspend(&self, note: u64) -> Result<(), GradeError> {
-        anki_call("suspend", &json!({ "note": note }))?;
+        anki_call(self.0, "suspend", &json!({ "note": note }))?;
         Ok(())
     }
 
     fn answer(&self, note: u64, ease: u8) -> Result<(), GradeError> {
-        let changed = anki_call("answer", &json!({ "note": note, "ease": ease }))?;
+        let changed = anki_call(self.0, "answer", &json!({ "note": note, "ease": ease }))?;
         // AnkiDroid ignores a grade for a card that isn't due.
         if changed.as_u64() == Some(0) {
-            return Err(GradeError::Other("AnkiDroid didn't take the grade (is the card due?)".into()));
+            return Err(GradeError::Other(format!("{} didn't take the grade (is the card due?)", self.0.name)));
         }
         Ok(())
     }
 
     fn add_note(&self, deck: &str, note_type: &str, fields: &[(String, String)], tags: &[&str]) -> Result<u64, GradeError> {
         let map: serde_json::Map<String, Value> = fields.iter().map(|(k, v)| (k.clone(), v.clone().into())).collect();
-        let v = anki_call("addNote", &json!({ "deck": deck, "noteType": note_type, "fields": map, "tags": tags.join(" ") }))?;
-        v.as_u64().ok_or_else(|| GradeError::Other("AnkiDroid didn't add the note".into()))
+        let v = anki_call(self.0, "addNote", &json!({ "deck": deck, "noteType": note_type, "fields": map, "tags": tags.join(" ") }))?;
+        v.as_u64().ok_or_else(|| GradeError::Other(format!("{} didn't add the note", self.0.name)))
     }
 }

@@ -12,7 +12,8 @@ Rust reader for Japanese books, on native views through NSH: Linux (GTK 4), Wind
   built in code (`testing.rs`).
 - `crates/app` — the app, on NSH (native-shell, from crates.io). Desktop
   is feature `desktop` (GTK 4 on Linux), Android a cdylib with Java glue in
-  `crates/app/android/` (`Bridge`, `AnkiDroidBridge` for AnkiDroid, `Secrets` keeping keys
+  `crates/app/android/` (`Bridge`, `AnkiDroidBridge` for AnkiDroid and the
+  forks listed in `crates/core/src/grade/anki/apps.rs`, `Secrets` keeping keys
   encrypted with the Android Keystore), its manifest and resources. Data in
   `~/.local/share/rubiyomi`, keys under the keyring service "Rubiyomi" (Secret Service) or
   the Android Keystore, never a file, except under `dev-hooks`.

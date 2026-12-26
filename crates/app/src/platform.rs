@@ -12,6 +12,8 @@ use nsh_core::picker::{FilePickRequest, PickedStatus};
 use nsh_core::prelude::*;
 #[cfg(target_os = "android")]
 use rubiyomi_core::grade::anki::AnkiBackend;
+#[cfg(target_os = "android")]
+use rubiyomi_core::grade::anki::apps::AnkiApp;
 use rubiyomi_core::platform::{Platform, PlatformEvent};
 
 // Picks that overlap must not share a file name.
@@ -231,18 +233,18 @@ impl Platform for NshPlatform {
     }
 
     #[cfg(target_os = "android")]
-    fn anki_droid(&self) -> Option<Box<dyn AnkiBackend>> {
-        Some(Box::new(crate::android::AnkiDroid))
+    fn anki_app(&self, app: &'static AnkiApp) -> Option<Box<dyn AnkiBackend>> {
+        Some(Box::new(crate::android::AnkiDroid(app)))
     }
 
     #[cfg(target_os = "android")]
-    fn anki_droid_status(&self) -> Option<(bool, bool)> {
-        crate::android::anki_status()
+    fn anki_app_status(&self, app: &AnkiApp) -> Option<(bool, bool)> {
+        crate::android::anki_status(app)
     }
 
     #[cfg(target_os = "android")]
-    fn request_anki_permission(&self) {
-        crate::android::request_anki_permission();
+    fn request_anki_permission(&self, app: &AnkiApp) {
+        crate::android::request_anki_permission(app);
     }
 
     #[cfg(target_os = "android")]
@@ -283,6 +285,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn the_android_manifest_names_every_anki_app() {
+        let manifest = include_str!("../android/AndroidManifest.xml");
+        for app in rubiyomi_core::grade::anki::apps::APPS {
+            assert!(manifest.contains(&format!("<package android:name=\"{}\" />", app.package)), "{}", app.name);
+            let permission = format!("<uses-permission android:name=\"{}.permission.READ_WRITE_DATABASE\" />", app.package);
+            assert!(manifest.contains(&permission), "{}", app.name);
+        }
     }
 
     #[test]

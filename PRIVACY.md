@@ -56,8 +56,8 @@ on its own:
   Rubiyomi sends your API key and the text of each chapter you open to
   jiten.moe, once per chapter, to find its words.
 - **Anki.** If you choose Anki, Rubiyomi reads and writes your cards through
-  AnkiDroid on the same phone (with the permission you grant), or through
-  AnkiConnect at the address you enter on a computer. Nothing goes to a server
+  AnkiDroid, or another Anki app you choose from those Rubiyomi knows, on the
+  same phone (with the permission you grant), or through AnkiConnect at the address you enter on a computer. Nothing goes to a server
   unless that address is one.
 - **WaniKani.** If you choose WaniKani, Rubiyomi sends your API token to
   WaniKani to download its vocabulary and your progress on it, which are kept
@@ -77,7 +77,8 @@ Settings → Privacy policy opens this page.
 ## Permissions
 
 - *Internet*: only for jpdb.io, jiten.moe, WaniKani or AnkiConnect, as above.
-- *AnkiDroid database*: only if you choose Anki on the phone.
+- *AnkiDroid database*, and the same of AnkiDroid's parallel builds and kuma3:
+  only if you choose Anki on the phone, and only the app you choose.
 
 ## Contact
 

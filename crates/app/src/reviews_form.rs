@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use nsh_core::element::input;
 use nsh_core::prelude::*;
+use rubiyomi_core::grade::anki::apps::{ANKIDROID, APPS, AnkiApp};
 use rubiyomi_core::grade::anki::connect::{AnkiConnect, DEFAULT_URL};
 use rubiyomi_core::grade::anki::{AnkiMapping, InDeck, guess_roles, inspect};
 use rubiyomi_core::http;
@@ -57,6 +58,8 @@ pub struct ReviewsForm {
     pub draft: Signal<Settings>,
     pub source: Memo<ReviewSource>,
     mapping: Memo<AnkiMapping>,
+    // The Anki app on Android.
+    app: Memo<&'static AnkiApp>,
     platform: Arc<NshPlatform>,
     permission: Signal<u64>,
     jpdb_key: Signal<String>,
@@ -85,6 +88,7 @@ impl ReviewsForm {
         let draft = signal(settings);
         let source = computed(move || draft.with(|d| d.reviews));
         let mapping = computed(move || draft.with(|d| d.anki.clone()));
+        let app = computed(move || mapping.with(|m| AnkiApp::from_saved(&m.app).unwrap_or(ANKIDROID)));
         let (decks, decks_tries) = (signal_with(None, SignalEquals::Never), signal(0));
         let (jiten_ok, jiten_tries) = (signal_with(None, SignalEquals::Never), signal(0));
         let signed_in = signal_with(None, SignalEquals::Never);
@@ -139,6 +143,18 @@ impl ReviewsForm {
             },
             signed_in,
         );
+        // With no deck chosen yet, the app is the first one there is.
+        let looked = platform.clone();
+        effect(move || {
+            permission.get();
+            if source.get() == ReviewSource::Anki
+                && mapping.with(|m| m.app.is_empty() && m.deck.is_empty())
+                && let Some(first) = installed(&looked).first()
+                && *first != ANKIDROID
+            {
+                draft.update(|d| d.anki.app = first.saved().to_owned());
+            }
+        });
         let asking = platform.clone();
         let asked = platform.clone();
         ask(
@@ -147,13 +163,15 @@ impl ReviewsForm {
                     return None;
                 }
                 let granted = permission.get();
-                matches!(asking.anki_droid_status(), None | Some((true, true))).then(|| (anki_address.get(), anki_tries.get(), granted))
+                let app = app.get();
+                matches!(asking.anki_app_status(app), None | Some((true, true)))
+                    .then(|| (app.package, anki_address.get(), anki_tries.get(), granted))
             },
             move |_| {
                 let settings = draft.get_untracked();
                 let backend = reviews::anki_backend(&*asked, &settings);
                 let connect = asked
-                    .anki_droid_status()
+                    .anki_app_status(app.get_untracked())
                     .is_none()
                     .then(|| AnkiConnect::new(&settings.anki_url, &settings.anki_key, http::transport()));
                 Box::new(move || {
@@ -228,6 +246,7 @@ impl ReviewsForm {
             draft,
             source,
             mapping,
+            app,
             platform,
             permission,
             jpdb_key,
@@ -350,35 +369,49 @@ impl ReviewsForm {
         let form = self.clone();
         dynamic(move || {
             form.permission.get();
-            match form.platform.anki_droid_status() {
-                Some((false, _)) => {
-                    let platform = form.platform.clone();
-                    view()
-                        .child(ui::error("AnkiDroid isn't installed."))
-                        .child(ui::button_row("Get AnkiDroid", move || {
-                            platform.open_url("https://play.google.com/store/apps/details?id=com.ichi2.anki");
-                        }))
-                        .into_element()
-                }
-                Some((true, false)) => {
-                    let platform = form.platform.clone();
-                    view()
-                        .child(ui::hint("Rubiyomi needs AnkiDroid's permission to read and add cards."))
-                        .child(
-                            view()
-                                .px_4()
-                                .py_2()
-                                .child(ui::primary_button("Allow access to AnkiDroid", move || platform.request_anki_permission())),
-                        )
-                        .into_element()
-                }
-                Some((true, true)) => view().child(ui::hint("Connected to AnkiDroid.")).child(form.anki_choices()).into_element(),
-                None => view()
+            let app = form.app.get();
+            let platform = form.platform.clone();
+            let Some(status) = platform.anki_app_status(app) else {
+                return view()
                     .child(ui::hint("Desktop Anki, through the AnkiConnect add-on. Keep Anki open while you read."))
                     .child(form.anki_address())
                     .child(form.anki_choices())
+                    .into_element();
+            };
+            let there = installed(&platform);
+            let page = view().child(form.anki_app(app, &there));
+            match status {
+                (false, _) => page
+                    .child(ui::error(format!("{} isn't installed.", app.name)))
+                    .child((!there.contains(&ANKIDROID)).then(|| {
+                        ui::button_row("Get AnkiDroid", move || {
+                            platform.open_url("https://play.google.com/store/apps/details?id=com.ichi2.anki");
+                        })
+                    }))
                     .into_element(),
+                (true, false) => {
+                    page.child(ui::hint(format!("Rubiyomi needs {}'s permission to read and add cards.", app.name)))
+                        .child(view().px_4().py_2().child(ui::primary_button(format!("Allow access to {}", app.name), move || {
+                            platform.request_anki_permission(app)
+                        })))
+                        .into_element()
+                }
+                (true, true) => page.child(ui::hint(format!("Connected to {}.", app.name))).child(form.anki_choices()).into_element(),
             }
+        })
+    }
+
+    // Which Anki app, once there is another than the chosen one.
+    fn anki_app(&self, app: &'static AnkiApp, there: &[&'static AnkiApp]) -> Option<AnyElement> {
+        let draft = self.draft;
+        let options: Vec<(String, String)> =
+            APPS.iter().filter(|a| *a == app || there.contains(a)).map(|a| (a.saved().to_owned(), a.name.to_owned())).collect();
+        (options.len() > 1).then(|| {
+            view()
+                .child(ui::label("Anki app"))
+                .child(ui::hint("Another app has its own decks: you choose the deck again."))
+                .child(ui::choice(app.name.to_owned(), options, move |chosen| draft.update(|d| set_app(&mut d.anki, chosen))))
+                .into_element()
         })
     }
 
@@ -463,6 +496,17 @@ impl ReviewsForm {
                 }
             }))
             .into_element()
+    }
+}
+
+fn installed(platform: &NshPlatform) -> Vec<&'static AnkiApp> {
+    APPS.iter().filter(|a| matches!(platform.anki_app_status(a), Some((true, _)))).collect()
+}
+
+// A deck and its fields are one app's, so another app starts without them.
+fn set_app(m: &mut AnkiMapping, app: String) {
+    if m.app != app {
+        *m = AnkiMapping { app, ..AnkiMapping::default() };
     }
 }
 

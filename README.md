@@ -73,7 +73,7 @@ Please keep it installed for two weeks, and report what breaks in the
 ## Features
 
 - **Your cards on the page.** Words are coloured by your cards on Anki
-  (AnkiDroid or AnkiConnect), jpdb.io or jiten.moe, or by their stage on
+  (AnkiDroid, kuma3 or AnkiConnect), jpdb.io or jiten.moe, or by their stage on
   WaniKani, so you see at a glance what you already know. Due WaniKani words
   can be reviewed from the word card.
 - **Tap a word** for its reading and meanings, and grade, add or suspend its

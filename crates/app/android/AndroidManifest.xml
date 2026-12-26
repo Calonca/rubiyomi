@@ -3,9 +3,16 @@
 <!-- Copyright (C) 2026 Alessandro La Conca -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.calonca.rubiyomi">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The Anki apps in crates/core/src/grade/anki/apps.rs, here and in the queries. -->
     <uses-permission android:name="com.ichi2.anki.permission.READ_WRITE_DATABASE" />
+    <uses-permission android:name="com.ichi2.anki.a.permission.READ_WRITE_DATABASE" />
+    <uses-permission android:name="com.ichi2.anki.b.permission.READ_WRITE_DATABASE" />
+    <uses-permission android:name="io.github.pedrubik2000.kuma3.permission.READ_WRITE_DATABASE" />
     <queries>
         <package android:name="com.ichi2.anki" />
+        <package android:name="com.ichi2.anki.a" />
+        <package android:name="com.ichi2.anki.b" />
+        <package android:name="io.github.pedrubik2000.kuma3" />
         <!-- The apps whose text actions (Translate and the like) NSH offers on a selection. -->
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />

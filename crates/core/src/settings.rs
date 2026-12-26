@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::cards::CardState;
 use crate::grade::anki::AnkiMapping;
+use crate::grade::anki::apps::AnkiApp;
 use crate::library::fsutil::{read_json_or_default, write_json};
 use crate::platform::Platform;
 
@@ -66,6 +67,10 @@ impl Settings {
 
     pub fn load(platform: &dyn Platform) -> Self {
         let mut me: Settings = read_json_or_default(&Self::path(&platform.data_dir()));
+        // Its decks aren't another app's.
+        if AnkiApp::from_saved(&me.anki.app).is_none() {
+            me.anki = AnkiMapping::default();
+        }
         me.jpdb_key = platform.secret(JPDB_KEY).unwrap_or_default();
         me.jiten_key = platform.secret(JITEN_KEY).unwrap_or_default();
         me.anki_key = platform.secret(ANKI_KEY).unwrap_or_default();
@@ -105,6 +110,14 @@ mod tests {
         page.custom_colours.insert(CardState::Due, None);
         page.save(&dir).unwrap();
         assert_eq!(PageSettings::load(&dir), page);
+    }
+
+    #[test]
+    fn settings_from_before_other_anki_apps_are_for_ankidroid() {
+        let s: Settings =
+            serde_json::from_str(r#"{"reviews": "anki", "anki": {"deck": "D", "note_type": "N", "word_field": "W"}}"#).unwrap();
+        assert!(s.anki.is_set());
+        assert_eq!(AnkiApp::from_saved(&s.anki.app).unwrap().package, "com.ichi2.anki");
     }
 
     #[test]
