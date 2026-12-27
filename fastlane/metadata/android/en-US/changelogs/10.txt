@@ -1,0 +1,3 @@
+• Anki: Rubiyomi now also works with kuma3 and with AnkiDroid's parallel builds A and B
+• Several of these apps installed? Choose one in Settings → Reviews
+• kuma3 support is new: please report any problem with its cards on GitHub
