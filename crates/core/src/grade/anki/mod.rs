@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Alessandro La Conca
 
+pub mod apps;
 pub mod connect;
 pub mod fields;
 
@@ -25,6 +26,8 @@ const GRADES: [GradeButton; 4] = [
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AnkiMapping {
+    // The Anki app on Android, as AnkiApp::saved gives it.
+    pub app: String,
     pub deck: String,
     pub note_type: String,
     pub word_field: String,
@@ -79,6 +82,9 @@ pub struct AnkiGrader {
 // What the last sync found, so words are coloured before the next one answers.
 #[derive(Serialize, Deserialize)]
 struct Saved {
+    // Another app's notes have other ids.
+    #[serde(default)]
+    app: String,
     // The deck and note type it was found in: another choice starts afresh.
     search: String,
     word_field: String,
@@ -95,6 +101,7 @@ impl AnkiGrader {
     pub fn saved_in(mut self, data_dir: &Path) -> Self {
         let path = data_dir.join("anki-cards.json");
         if let Some(saved) = read_json::<Saved>(&path)
+            && saved.app == self.mapping.app
             && saved.search == self.mapping.search()
             && saved.word_field == self.mapping.word_field
         {
@@ -109,6 +116,7 @@ impl AnkiGrader {
     fn save(&self) {
         let Some(path) = &self.saved else { return };
         let saved = Saved {
+            app: self.mapping.app.clone(),
             search: self.mapping.search(),
             word_field: self.mapping.word_field.clone(),
             index: self.index.lock().unwrap_or_else(|e| e.into_inner()).clone(),
@@ -380,6 +388,22 @@ mod states_tests {
         let got: HashSet<CardState> = states.values().copied().collect();
         assert_eq!(got, STATES.iter().copied().collect::<HashSet<_>>());
         assert_eq!(STATES.len(), 6);
+    }
+
+    #[test]
+    fn saved_cards_are_only_for_the_app_they_came_from() {
+        let dir = crate::testing::tempdir("anki-app");
+        let mapping = AnkiMapping { deck: "Deck".into(), note_type: "Note".into(), word_field: "Word".into(), ..AnkiMapping::default() };
+        let grader = |app: &str| AnkiGrader::new(Box::new(OneOfEach), AnkiMapping { app: app.into(), ..mapping.clone() }).saved_in(&dir);
+        grader("").sync(&|_, _| {}).unwrap();
+        assert_eq!(grader("").indexed(), 5);
+        assert_eq!(grader("com.ichi2.anki.a").indexed(), 0);
+        // A file from before there was a choice of app is AnkiDroid's.
+        let path = dir.join("anki-cards.json");
+        let old = std::fs::read_to_string(&path).unwrap().replacen(r#""app":"","#, "", 1);
+        assert!(!old.contains(r#""app""#));
+        std::fs::write(&path, old).unwrap();
+        assert_eq!((grader("").indexed(), grader("com.ichi2.anki.a").indexed()), (5, 0));
     }
 }
 

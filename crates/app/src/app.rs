@@ -142,7 +142,7 @@ fn handle_events(shared: &Shared) {
             PlatformEvent::Imported { path, name, temporary } => crate::library::import(shared.library.clone(), path, name, temporary),
             PlatformEvent::ImportFailed(why) => ui::snackbar(format!("Couldn't add it: {why}")),
             PlatformEvent::Permission { granted } => {
-                ui::snackbar(if granted { "AnkiDroid access allowed" } else { "AnkiDroid access was refused" });
+                ui::snackbar(if granted { "Anki access allowed" } else { "Anki access was refused" });
                 shared.reviews.permission.update(|n| *n += 1);
                 if granted {
                     shared.reviews.restart();

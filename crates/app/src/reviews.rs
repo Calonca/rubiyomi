@@ -7,6 +7,7 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use rubiyomi_core::finder::ParserClient;
 use rubiyomi_core::grade::Grader;
+use rubiyomi_core::grade::anki::apps::{ANKIDROID, AnkiApp};
 use rubiyomi_core::grade::anki::connect::AnkiConnect;
 use rubiyomi_core::grade::anki::{AnkiBackend, AnkiGrader};
 use rubiyomi_core::grade::jiten::JitenGrader;
@@ -37,7 +38,7 @@ pub struct Reviews {
     // A word on the last sync, and on the last save.
     pub sync_note: Signal<Option<String>>,
     pub note: Signal<Option<String>>,
-    // Bumped when AnkiDroid's permission is answered.
+    // Bumped when an Anki app's permission is answered.
     pub permission: Signal<u64>,
     // The draft of the Settings page while it is open, for what leaves it.
     pub form: Signal<Option<Signal<Settings>>>,
@@ -92,7 +93,8 @@ fn summary(source: ReviewSource, status: &Status, noted: bool, progress: (usize,
 }
 
 pub fn anki_backend(platform: &dyn Platform, settings: &Settings) -> Box<dyn AnkiBackend> {
-    platform.anki_droid().unwrap_or_else(|| Box::new(AnkiConnect::new(&settings.anki_url, &settings.anki_key, http::transport())))
+    let app = AnkiApp::from_saved(&settings.anki.app).unwrap_or(ANKIDROID);
+    platform.anki_app(app).unwrap_or_else(|| Box::new(AnkiConnect::new(&settings.anki_url, &settings.anki_key, http::transport())))
 }
 
 pub fn parser_for(settings: &Settings) -> Option<Arc<ParserClient>> {

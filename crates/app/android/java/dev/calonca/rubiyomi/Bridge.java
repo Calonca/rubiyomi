@@ -49,14 +49,12 @@ public final class Bridge extends Application implements Application.ActivityLif
     private static final AtomicInteger answer = new AtomicInteger(NO_ANSWER);
 
     private Secrets secrets;
-    private AnkiDroidBridge anki;
 
     @Override
     public void onCreate() {
         super.onCreate();
         preferJapaneseGlyphs();
         secrets = new Secrets(this);
-        anki = new AnkiDroidBridge(this);
         app = this;
         registerActivityLifecycleCallbacks(this);
     }
@@ -100,12 +98,12 @@ public final class Bridge extends Application implements Application.ActivityLif
         return app.secrets.set(name, value);
     }
 
-    public static String ankiCall(String method, String argsJson) {
-        return app.anki.call(method, argsJson);
+    public static String ankiCall(String ankiApp, String method, String argsJson) {
+        return new AnkiDroidBridge(app, ankiApp).call(method, argsJson);
     }
 
     @SuppressWarnings("deprecation")
-    public static void requestAnkiPermission() {
+    public static void requestAnkiPermission(String ankiApp) {
         Activity a = activity;
         if (a == null) {
             return;
@@ -117,7 +115,7 @@ public final class Bridge extends Application implements Application.ActivityLif
                 ask = new Ask();
                 fragments.beginTransaction().add(ask, ASK_TAG).commitNow();
             }
-            ask.requestPermissions(new String[] {AnkiDroidBridge.PERMISSION}, 1);
+            ask.requestPermissions(new String[] {AnkiDroidBridge.permission(ankiApp)}, 1);
         });
     }
 

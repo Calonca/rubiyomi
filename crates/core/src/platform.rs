@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use crate::grade::anki::AnkiBackend;
+use crate::grade::anki::apps::AnkiApp;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlatformEvent {
@@ -28,16 +29,16 @@ pub trait Platform: Send + Sync {
 
     fn open_url(&self, url: &str) -> bool;
 
-    fn anki_droid(&self) -> Option<Box<dyn AnkiBackend>> {
+    fn anki_app(&self, _app: &'static AnkiApp) -> Option<Box<dyn AnkiBackend>> {
         None
     }
 
-    // Installed, and allowed: None where there is no AnkiDroid to ask.
-    fn anki_droid_status(&self) -> Option<(bool, bool)> {
+    // Installed, and allowed: None where there are no such apps, as on a computer.
+    fn anki_app_status(&self, _app: &AnkiApp) -> Option<(bool, bool)> {
         None
     }
 
-    fn request_anki_permission(&self) {}
+    fn request_anki_permission(&self, _app: &AnkiApp) {}
 
     // While a book is open, if the reader asked for it.
     fn keep_screen_on(&self, _on: bool) {}

@@ -4,7 +4,7 @@ Add your EPUBs and start reading. Tap any word to see its reading and meanings: 
 
 • Furigana over every word's kanji, from the dictionary and in the word's colour, or the book's own
 • Vertical or horizontal text, seven page themes, text size, spacing and margins
-• Words coloured by your cards on jpdb.io, jiten.moe or Anki (AnkiDroid on the phone), or by their WaniKani stage, so you see at a glance what you already know
+• Words coloured by your cards on jpdb.io, jiten.moe or Anki (AnkiDroid or kuma3 on the phone), or by their WaniKani stage, so you see at a glance what you already know
 • Grade, add or suspend a card right from the word card, with the sentence it came from
 • Every word you looked up, searchable, with its sentence and a jump back into the book
 • Reading time, characters read and a daily streak

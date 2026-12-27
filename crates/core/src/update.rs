@@ -135,7 +135,7 @@ pub struct Progress(Arc<(AtomicU64, AtomicU64)>);
 impl Progress {
     pub fn fraction(&self) -> Option<f32> {
         let (done, total) = (self.0.0.load(Ordering::Relaxed), self.0.1.load(Ordering::Relaxed));
-        (total > 0).then(|| done as f32 / total as f32)
+        (total > 0).then_some(done as f32 / total as f32)
     }
 }
 

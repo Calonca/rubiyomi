@@ -37,11 +37,11 @@ impl Day {
     }
 
     pub fn chars_per_minute(&self) -> Option<f64> {
-        (self.seconds > 0 && self.timed_chars > 0).then(|| self.timed_chars as f64 * 60.0 / self.seconds as f64)
+        (self.seconds > 0 && self.timed_chars > 0).then_some(self.timed_chars as f64 * 60.0 / self.seconds as f64)
     }
 
     pub fn unknown_rate(&self) -> Option<f64> {
-        (self.words > 0).then(|| self.unknown as f64 / self.words as f64)
+        (self.words > 0).then_some(self.unknown as f64 / self.words as f64)
     }
 }
 
