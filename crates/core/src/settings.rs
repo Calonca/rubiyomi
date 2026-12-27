@@ -87,55 +87,6 @@ impl Settings {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::tempdir;
-
-    #[test]
-    fn a_page_file_from_before_palettes_loads_as_full() {
-        let dir = tempdir("old-page");
-        std::fs::write(dir.join("page.json"), r#"{"font_size": 31.0, "colours": "underline"}"#).unwrap();
-        let page = PageSettings::load(&dir);
-        assert_eq!((page.font_size, page.colours), (31.0, WordColours::Underline));
-        assert_eq!(page.palette, WordPalette::Full);
-        assert!(page.custom_colours.is_empty());
-    }
-
-    #[test]
-    fn a_custom_palette_survives_a_restart() {
-        let dir = tempdir("custom-page");
-        let mut page = PageSettings { palette: WordPalette::Custom, ..PageSettings::default() };
-        page.custom_colours.insert(CardState::NeverForget, Some([0x123456, 0xabcdef]));
-        page.custom_colours.insert(CardState::Due, None);
-        page.save(&dir).unwrap();
-        assert_eq!(PageSettings::load(&dir), page);
-    }
-
-    #[test]
-    fn settings_from_before_other_anki_apps_are_for_ankidroid() {
-        let s: Settings =
-            serde_json::from_str(r#"{"reviews": "anki", "anki": {"deck": "D", "note_type": "N", "word_field": "W"}}"#).unwrap();
-        assert!(s.anki.is_set());
-        assert_eq!(AnkiApp::from_saved(&s.anki.app).unwrap().package, "com.ichi2.anki");
-    }
-
-    #[test]
-    fn keys_never_reach_the_file() {
-        let s = Settings {
-            jpdb_key: "secret-jpdb".into(),
-            jiten_key: "secret-jiten".into(),
-            anki_key: "secret-anki".into(),
-            wanikani_token: "secret-wk".into(),
-            jpdb_deck: "5".into(),
-            ..Settings::default()
-        };
-        let json = serde_json::to_string(&s).unwrap();
-        assert!(!json.contains("secret"), "{json}");
-        assert!(json.contains("\"5\""));
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PageTheme {
@@ -291,5 +242,54 @@ impl PageSettings {
 
     pub fn save(&self, data_dir: &Path) -> std::io::Result<()> {
         write_json(&Self::path(data_dir), self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::tempdir;
+
+    #[test]
+    fn a_page_file_from_before_palettes_loads_as_full() {
+        let dir = tempdir("old-page");
+        std::fs::write(dir.join("page.json"), r#"{"font_size": 31.0, "colours": "underline"}"#).unwrap();
+        let page = PageSettings::load(&dir);
+        assert_eq!((page.font_size, page.colours), (31.0, WordColours::Underline));
+        assert_eq!(page.palette, WordPalette::Full);
+        assert!(page.custom_colours.is_empty());
+    }
+
+    #[test]
+    fn a_custom_palette_survives_a_restart() {
+        let dir = tempdir("custom-page");
+        let mut page = PageSettings { palette: WordPalette::Custom, ..PageSettings::default() };
+        page.custom_colours.insert(CardState::NeverForget, Some([0x123456, 0xabcdef]));
+        page.custom_colours.insert(CardState::Due, None);
+        page.save(&dir).unwrap();
+        assert_eq!(PageSettings::load(&dir), page);
+    }
+
+    #[test]
+    fn settings_from_before_other_anki_apps_are_for_ankidroid() {
+        let s: Settings =
+            serde_json::from_str(r#"{"reviews": "anki", "anki": {"deck": "D", "note_type": "N", "word_field": "W"}}"#).unwrap();
+        assert!(s.anki.is_set());
+        assert_eq!(AnkiApp::from_saved(&s.anki.app).unwrap().package, "com.ichi2.anki");
+    }
+
+    #[test]
+    fn keys_never_reach_the_file() {
+        let s = Settings {
+            jpdb_key: "secret-jpdb".into(),
+            jiten_key: "secret-jiten".into(),
+            anki_key: "secret-anki".into(),
+            wanikani_token: "secret-wk".into(),
+            jpdb_deck: "5".into(),
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(!json.contains("secret"), "{json}");
+        assert!(json.contains("\"5\""));
     }
 }
