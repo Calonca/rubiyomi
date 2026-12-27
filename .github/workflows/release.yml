@@ -3,7 +3,7 @@ name: Release
 # A tag v* builds every download and attaches them to a draft GitHub release, each with
 # its .sha256 (the apps' update check verifies against it):
 #   Rubiyomi-<version>.apk               Android (the Play Store build, as an APK)
-#   Rubiyomi-<version>.aab               the Play Store bundle
+#   Rubiyomi-<version>.aab               the Play Store bundle (play.yml uploads it)
 #   Rubiyomi-<version>-x86_64.AppImage   Linux (looks for updates)
 #   Rubiyomi-<version>-x86_64.exe        Windows, one portable file, unsigned (looks for updates)
 # The upload key comes from the secrets of the `release` environment, which only v* tags
@@ -22,6 +22,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0 # the earlier tags
+      - name: Check the version code and the Play Store notes
+        run: tool/changelog.sh
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable

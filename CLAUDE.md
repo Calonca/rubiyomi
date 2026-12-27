@@ -43,6 +43,9 @@ Run builds through `slotq` (`--cpus 6 --mem 6G` for the APK and the desktop buil
   `RUBIYOMI_KEYSTORE*`; never commit a key. No Gradle; needs `cargo xtask dict`. Bump
   `version_code` in it for every Play upload. A `v*` tag runs `release.yml` (APK, AAB,
   AppImage, `.exe`, into a draft release) with the key from the `release` environment's secrets.
+  It stops early if `version_code` was used by an earlier tag or its notes in
+  `fastlane/metadata/android/en-US/changelogs` are missing. Publishing the draft runs `play.yml`,
+  which sends the AAB to the closed testing track on Google Play.
 - Feature `update-check` (the desktop downloads only: AppImage, `.exe`) turns
   on the update check; Android and packaged builds never have it.
   `embed-dict` puts the dictionaries in the Windows `.exe`. `tool/appimage.sh`
