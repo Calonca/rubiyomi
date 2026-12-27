@@ -1,0 +1,46 @@
+name: Play Store
+
+# Publishing the draft release that release.yml made sends its .aab to the testers of the closed
+# track "Alpha" on Google Play. The notes are the changelog of the build's version code.
+# Google trusts this repository's `release` environment, which only v* tags may use, so there is no
+# Google key: the service account can release Rubiyomi to testing tracks and nothing else. Actions
+# are pinned to commits.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency: play-store
+
+jobs:
+  upload:
+    if: ${{ !github.event.release.prerelease }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Get the bundle and its notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir notes
+          cp "$(tool/changelog.sh)" notes/whatsnew-en-US
+          gh release download "$GITHUB_REF_NAME" --pattern "Rubiyomi-${GITHUB_REF_NAME#v}.aab" --dir out
+      - id: auth
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/415680418211/locations/global/workloadIdentityPools/github/providers/github
+          service_account: play-upload@rubiyomi-release.iam.gserviceaccount.com
+      - uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
+          packageName: dev.calonca.rubiyomi
+          releaseFiles: out/*.aab
+          tracks: alpha
+          status: completed
+          whatsNewDirectory: notes
