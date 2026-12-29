@@ -7,10 +7,10 @@ use std::process::Command;
 use word_parser_tools::download::{Download, fetch};
 
 // Bump to the newest jmdict-simplified English release before each Rubiyomi release.
-const JMDICT_VERSION: &str = "3.6.2+20261201004531";
+const JMDICT_VERSION: &str = "3.6.2+20261228215504";
 const JMDICT_URL: &str =
-    "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261201004531/jmdict-eng-3.6.2%2B20261201004531.json.tgz";
-const JMDICT_SHA256: &str = "7cfd77275c340adce8bd71041a6f5d36a3f27c8b459f7a650c8f74b87ce0c5c1";
+    "https://github.com/scriptin/jmdict-simplified/releases/download/3.6.2%2B20261228215504/jmdict-eng-3.6.2%2B20261228215504.json.tgz";
+const JMDICT_SHA256: &str = "d2f07cd5df3115ebdf93475378f1495e55eb514bee869c2ffabb14315eb2301b";
 
 const DATA_LICENCE: &str = "\
 jmdict.sqlite is an index built by Rubiyomi's `cargo xtask dict` from JMdict (English),
