@@ -31,26 +31,31 @@ fn runs(word: &str) -> Vec<(bool, Vec<char>)> {
     out
 }
 
-// Each kanji run reads as what lies in the reading between the kana around it.
+// Each kanji run reads as what lies in the reading between the kana around it. Where that can be
+// cut in several ways (掌の上: てのひらのうえ), a kanji reads as about two kana.
 fn align(runs: &[(bool, Vec<char>)], reading: &[char]) -> Option<Vec<Range<usize>>> {
-    let Some(((kanji, run), rest)) = runs.split_first() else { return reading.is_empty().then(Vec::new) };
+    even(runs, reading).map(|(_, spans)| spans)
+}
+
+// The cut whose kanji are nearest to two kana each, with how far off it is.
+fn even(runs: &[(bool, Vec<char>)], reading: &[char]) -> Option<(usize, Vec<Range<usize>>)> {
+    let Some(((kanji, run), rest)) = runs.split_first() else { return reading.is_empty().then(|| (0, Vec::new())) };
     if !kanji {
         let kana: Vec<char> = to_hiragana(&run.iter().collect::<String>()).chars().collect();
         if !reading.starts_with(&kana) {
             return None;
         }
-        return Some(shifted(align(rest, &reading[kana.len()..])?, kana.len()));
+        let (off, tail) = even(rest, &reading[kana.len()..])?;
+        return Some((off, shifted(tail, kana.len())));
     }
-    // A run with nothing after it reads as the rest; else it takes the shortest reading that lets
-    // the rest line up.
-    let ends: Box<dyn Iterator<Item = usize>> =
-        if rest.is_empty() { Box::new(std::iter::once(reading.len())) } else { Box::new(1..reading.len()) };
-    for end in ends.filter(|&e| e >= 1) {
-        if let Some(tail) = align(rest, &reading[end..]) {
-            return Some(std::iter::once(0..end).chain(shifted(tail, end)).collect());
-        }
-    }
-    None
+    // A run with nothing after it reads as the rest.
+    let first = if rest.is_empty() { reading.len().max(1) } else { 1 };
+    (first..=reading.len())
+        .filter_map(|end| {
+            let (off, tail) = even(rest, &reading[end..])?;
+            Some((off + end.abs_diff(2 * run.len()).pow(2), std::iter::once(0..end).chain(shifted(tail, end)).collect()))
+        })
+        .min_by_key(|(off, _)| *off)
 }
 
 fn shifted(spans: Vec<Range<usize>>, by: usize) -> Vec<Range<usize>> {
@@ -274,6 +279,15 @@ mod tests {
     fn kana_between_kanji_split_the_reading() {
         assert_eq!(shown("引き出し", "ひきだし"), vec![part("引", Some("ひ")), part("き", None), part("出", Some("だ")), part("し", None)]);
         assert_eq!(shown("お茶", "おちゃ"), vec![part("お", None), part("茶", Some("ちゃ"))]);
+    }
+
+    #[test]
+    fn a_reading_that_can_be_cut_in_several_ways_is_cut_evenly() {
+        // 「掌の上で少し落ちついて」, 吾輩は猫である, 夏目漱石, Aozora Bunko 789.
+        assert_eq!(shown("掌の上", "てのひらのうえ"), vec![part("掌", Some("てのひら")), part("の", None), part("上", Some("うえ"))]);
+        let title = shown("吾輩は猫である", "わがはいはねこである");
+        assert_eq!(title[0], part("吾輩", Some("わがはい")));
+        assert_eq!(title[2], part("猫", Some("ねこ")));
     }
 
     #[test]
