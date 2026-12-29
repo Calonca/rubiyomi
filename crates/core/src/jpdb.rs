@@ -87,28 +87,6 @@ pub struct JpdbClient {
     last: Arc<Mutex<Option<Instant>>>,
 }
 
-// A token's furigana: its pieces in order, kana as they are and kanji as `[kanji, reading]`.
-fn furigana(pieces: Option<&Value>) -> Vec<crate::text::Ruby> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    for piece in pieces.and_then(Value::as_array).into_iter().flatten() {
-        let (text, reading) = match piece {
-            Value::String(kana) => (kana.as_str(), None),
-            Value::Array(pair) => match (pair.first().and_then(Value::as_str), pair.get(1).and_then(Value::as_str)) {
-                (Some(kanji), Some(reading)) => (kanji, Some(reading)),
-                _ => return Vec::new(),
-            },
-            _ => return Vec::new(),
-        };
-        let len = text.chars().count() as u32;
-        if let Some(reading) = reading {
-            out.push(crate::text::Ruby { start: at, len, text: reading.to_owned() });
-        }
-        at += len;
-    }
-    out
-}
-
 impl JpdbClient {
     pub fn new(key: &str) -> Self {
         Self::with_transport(key, http::transport())
@@ -200,111 +178,6 @@ impl JpdbClient {
         Ok(out)
     }
 
-    // The words of each text as jpdb.io finds them, at char offsets into it, with
-    // their meanings: the reader's words when jpdb.io does the parsing.
-    pub fn parse_words(&self, texts: &[String]) -> Result<Vec<Vec<crate::finder::Word>>, JpdbError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let json = self.post(
-            "parse",
-            json!({
-                "text": texts,
-                "token_fields": ["vocabulary_index", "position", "length", "furigana"],
-                "vocabulary_fields": ["vid", "spelling", "reading", "meanings", "part_of_speech"],
-                // Char offsets, as the reader counts.
-                "position_length_encoding": "utf32",
-            }),
-        )?;
-        let vocabulary = rows(&json, "vocabulary");
-        let per_text = json.get("tokens").and_then(Value::as_array).cloned().unwrap_or_default();
-        Ok(per_text
-            .iter()
-            .map(|tokens| {
-                let mut words: Vec<crate::finder::Word> = tokens
-                    .as_array()
-                    .map(|l| l.iter().filter_map(Value::as_array).collect::<Vec<_>>())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|t| {
-                        let v = vocabulary.get(t.first()?.as_u64()? as usize)?;
-                        let len = t.get(2)?.as_u64()? as usize;
-                        (len > 0).then_some(())?;
-                        Some(crate::finder::Word {
-                            start: t.get(1)?.as_u64()? as usize,
-                            len,
-                            spelling: text_at(v, 1),
-                            reading: text_at(v, 2),
-                            meanings: meanings(v.get(3)),
-                            pos: v
-                                .get(4)
-                                .and_then(Value::as_array)
-                                .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                                .unwrap_or_default(),
-                            jmdict_id: v.first()?.as_u64().and_then(|id| u32::try_from(id).ok()),
-                            reading_index: None,
-                            ruby: furigana(t.get(3)),
-                            name: false,
-                        })
-                    })
-                    .collect();
-                words.sort_by_key(|w| w.start);
-                words
-            })
-            .collect())
-    }
-
-    // A chapter's words at chapter offsets, its blocks sent a few thousand chars at a time.
-    pub fn chapter_words(&self, chapter: &crate::text::Chapter) -> Result<Vec<crate::finder::Word>, JpdbError> {
-        const BATCH: usize = 4000;
-        let mut all = Vec::new();
-        let (mut batch, mut size) = (Vec::new(), 0);
-        let mut start = 0;
-        for b in &chapter.blocks {
-            if let Some(t) = b.as_text().filter(|t| !t.text.trim().is_empty()) {
-                let chars = t.text.chars().count();
-                if size + chars > BATCH {
-                    self.words_of(&std::mem::take(&mut batch), &mut all)?;
-                    size = 0;
-                }
-                batch.push((t.text.clone(), start));
-                size += chars;
-            }
-            start += b.char_len();
-        }
-        self.words_of(&batch, &mut all)?;
-        Ok(all)
-    }
-
-    // jpdb.io doesn't say how much text it takes, so what it finds too long goes again in halves.
-    fn words_of(&self, texts: &[(String, usize)], all: &mut Vec<crate::finder::Word>) -> Result<(), JpdbError> {
-        let plain: Vec<String> = texts.iter().map(|(t, _)| t.clone()).collect();
-        match self.parse_words(&plain) {
-            Ok(found) => {
-                for (words, (_, at)) in found.into_iter().zip(texts) {
-                    all.extend(words.into_iter().map(|mut w| {
-                        w.start += at;
-                        w
-                    }));
-                }
-                Ok(())
-            }
-            Err(JpdbError::Api(message)) if message.contains("too long") => {
-                let (first, second) = match texts {
-                    [(text, at)] if text.chars().count() > 1 => split_text(text, *at),
-                    [_] => return Err(JpdbError::Api(message)),
-                    _ => {
-                        let (a, b) = texts.split_at(texts.len() / 2);
-                        (a.to_vec(), b.to_vec())
-                    }
-                };
-                self.words_of(&first, all)?;
-                self.words_of(&second, all)
-            }
-            Err(e) => Err(e),
-        }
-    }
-
     pub fn review(&self, ids: JpdbIds, grade: Review) -> Result<(), JpdbError> {
         self.post("review", json!({ "vid": ids.vid, "sid": ids.sid, "grade": grade.wire() })).map(|_| ())
     }
@@ -354,18 +227,6 @@ fn text_at(row: &[Value], i: usize) -> String {
     row.get(i).and_then(Value::as_str).unwrap_or_default().to_owned()
 }
 
-// Plain strings, or lists of parts should jpdb.io send them split.
-fn meanings(v: Option<&Value>) -> Vec<String> {
-    let Some(Value::Array(list)) = v else { return Vec::new() };
-    list.iter()
-        .filter_map(|m| match m {
-            Value::String(s) => Some(s.clone()),
-            Value::Array(parts) => Some(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; ")),
-            _ => None,
-        })
-        .collect()
-}
-
 fn plain(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -413,20 +274,6 @@ fn api_error(status: u16, body: &str) -> JpdbError {
     JpdbError::Api(message.to_owned())
 }
 
-type Located = Vec<(String, usize)>;
-
-// Two parts at the sentence end nearest the middle, so no word is cut when there is one.
-fn split_text(text: &str, at: usize) -> (Located, Located) {
-    let chars: Vec<char> = text.chars().collect();
-    let middle = chars.len() / 2;
-    let cut = (1..chars.len())
-        .filter(|&i| matches!(chars[i - 1], '。' | '！' | '？' | '!' | '?' | '\n'))
-        .min_by_key(|&i| i.abs_diff(middle))
-        .unwrap_or(middle);
-    let part = |c: &[char]| c.iter().collect::<String>();
-    (vec![(part(&chars[..cut]), at)], vec![(part(&chars[cut..]), at + cut)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,80 +297,5 @@ mod tests {
         let words = [('猫', "猫"), ('思', "思"), ('思', "思う"), ('泣', "泣く")].map(|(k, w)| (k, w.to_owned()));
         let found = client.kanji_states(&words).unwrap();
         assert_eq!(found, vec![('猫', vec![CardState::Known]), ('思', vec![CardState::Due])]);
-    }
-
-    #[test]
-    fn parsed_words_sit_at_char_offsets_with_their_meanings() {
-        // Hand-written, in the shape jpdb.io documents: tokens per text, then the vocabulary they point to.
-        let mock = Mock::new(|r| {
-            let body: Value = serde_json::from_str(&r.body).unwrap();
-            assert_eq!(body["position_length_encoding"], "utf32");
-            Ok(Response::ok(
-                json!({
-                    "tokens": [[[1, 3, 2, [["下", "げ"], ["人", "にん"]]], [0, 0, 2, null]], []],
-                    "vocabulary": [[1467640, "羅生", "らしょう", ["a gate"], ["n"]], [1538750, "下人", "げにん", ["servant", "menial"], ["n"]]],
-                })
-                .to_string(),
-            ))
-        });
-        let client = JpdbClient::with_transport("key", mock);
-        let words = client.parse_words(&["羅生門の下人".into(), "".into()]).unwrap();
-        assert_eq!(words.len(), 2);
-        let w: Vec<(usize, usize, &str)> = words[0].iter().map(|w| (w.start, w.len, w.spelling.as_str())).collect();
-        assert_eq!(w, [(0, 2, "羅生"), (3, 2, "下人")]);
-        assert_eq!(words[0][1].meanings, ["servant", "menial"]);
-        assert_eq!(words[0][1].jmdict_id, Some(1538750));
-        let ruby: Vec<(u32, u32, &str)> = words[0][1].ruby.iter().map(|r| (r.start, r.len, r.text.as_str())).collect();
-        assert_eq!(ruby, [(0, 1, "げ"), (1, 1, "にん")]);
-        assert!(words[0][0].ruby.is_empty());
-    }
-
-    #[test]
-    fn furigana_counts_kana_and_skips_them() {
-        let pieces = json!([["食", "た"], "べ", ["物", "もの"]]);
-        let ruby: Vec<(u32, u32, String)> = furigana(Some(&pieces)).into_iter().map(|r| (r.start, r.len, r.text)).collect();
-        assert_eq!(ruby, [(0, 1, "た".to_owned()), (2, 1, "もの".to_owned())]);
-    }
-
-    #[test]
-    fn a_text_found_too_long_goes_again_in_parts_at_sentence_ends() {
-        // The opening of 吾輩は猫である (Natsume Soseki, Aozora Bunko), a paragraph too long for one text.
-        let sentence = "吾輩は猫である。";
-        let long = sentence.repeat(100);
-        let mock = Mock::new(|r| {
-            let body: Value = serde_json::from_str(&r.body).unwrap();
-            let texts = body["text"].as_array().unwrap();
-            let size: usize = texts.iter().map(|t| t.as_str().unwrap().chars().count()).sum();
-            if size > 100 {
-                let refused = json!({ "error": "bad_request", "error_message": "'text' is too long" }).to_string();
-                return Ok(Response { status: 400, body: refused, retry_after: None });
-            }
-            let tokens: Vec<Value> = texts.iter().map(|_| json!([[0, 0, 1]])).collect();
-            Ok(Response::ok(json!({ "tokens": tokens, "vocabulary": [[1, "吾", "われ", ["I"], ["n"]]] }).to_string()))
-        });
-        let client = JpdbClient::with_transport("key", mock.clone());
-        let chapter = crate::text::Chapter {
-            title: String::new(),
-            blocks: vec![
-                crate::text::Block::Text(crate::text::TextBlock::plain("吾輩")),
-                crate::text::Block::Text(crate::text::TextBlock::plain(long)),
-            ],
-        };
-
-        let words = client.chapter_words(&chapter).unwrap();
-
-        let all: Vec<char> = format!("吾輩{}", sentence.repeat(100)).chars().collect();
-        let starts: Vec<usize> = words.iter().map(|w| w.start).collect();
-        assert!(starts.len() > 2, "{starts:?}");
-        assert!(starts.windows(2).all(|w| w[0] < w[1]), "{starts:?}");
-        assert!(starts.iter().all(|&at| all[at] == '吾'), "{starts:?}");
-        let sent: String = mock
-            .requests()
-            .iter()
-            .map(|r| serde_json::from_str::<Value>(&r.body).unwrap())
-            .filter(|b| b["text"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().chars().count()).sum::<usize>() <= 100)
-            .flat_map(|b| b["text"].as_array().unwrap().iter().map(|t| t.as_str().unwrap().to_owned()).collect::<Vec<_>>())
-            .collect();
-        assert_eq!(sent.chars().collect::<Vec<_>>(), all);
     }
 }

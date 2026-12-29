@@ -235,28 +235,6 @@ impl Jmdict {
         self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).ok()
     }
 
-    pub fn entries(&self, surface: &str) -> Vec<Entry> {
-        let Ok(mut st) = self.conn.prepare_cached(
-            "SELECT e.id, e.kanji, e.kana, e.pos, e.gloss, e.common FROM form f JOIN entry e ON e.id = f.entry_id
-             WHERE f.surface = ?1 GROUP BY e.id ORDER BY MAX(f.common) DESC, e.common DESC, e.id ASC LIMIT 12",
-        ) else {
-            return Vec::new();
-        };
-        let split = |s: String, sep: char| s.split(sep).filter(|x| !x.is_empty()).map(str::to_owned).collect::<Vec<_>>();
-        st.query_map([surface], |r| {
-            Ok(Entry {
-                id: r.get(0)?,
-                kanji: split(r.get(1)?, '|'),
-                kana: split(r.get(2)?, '|'),
-                pos: split(r.get(3)?, ','),
-                senses: split(r.get(4)?, '\n'),
-                common: r.get(5)?,
-            })
-        })
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
-    }
-
     // Up to `per` common forms for each kanji whose only kanji it is (泣 → 泣く), shortest first:
     // the dictionary marks words common but doesn't rank them.
     pub fn words_of_kanji(&self, kanji: &[char], per: usize) -> Vec<(char, String)> {
@@ -304,23 +282,6 @@ impl Jmdict {
             })
             .ok()
     }
-
-    pub fn lookup(&self, spelling: &str, reading: Option<&str>) -> Option<Entry> {
-        self.lookup_as(spelling, reading, &[])
-    }
-
-    pub fn lookup_as(&self, spelling: &str, reading: Option<&str>, pos: &[&str]) -> Option<Entry> {
-        let entries = self.entries(spelling);
-        let reads = |e: &Entry| reading.is_none_or(|r| e.kana.iter().any(|k| k == r));
-        let fits = |e: &Entry| pos.is_empty() || e.pos.iter().any(|p| pos.iter().any(|want| p.starts_with(want)));
-        entries
-            .iter()
-            .find(|e| reads(e) && fits(e))
-            .or_else(|| entries.iter().find(|e| fits(e)))
-            .or_else(|| entries.iter().find(|e| reads(e)))
-            .or(entries.first())
-            .cloned()
-    }
 }
 
 #[cfg(test)]
@@ -350,20 +311,15 @@ mod tests {
     }
 
     #[test]
-    fn builds_and_looks_up() {
+    fn builds_and_finds_entries() {
         let path = tempdir("jmdict").join("jmdict.sqlite");
         build(sample_json().as_bytes(), &path, |_| {}).unwrap();
         let d = Jmdict::open(&path).unwrap();
         assert_eq!(d.meta("licence").as_deref(), Some(LICENCE), "the index carries the data's licence");
-        let cat = d.lookup("ねこ", None).unwrap();
-        assert_eq!((cat.id, cat.kanji[0].as_str(), cat.senses[0].as_str()), (100, "猫", "cat"));
-        let wait = d.lookup("待つ", Some("まつ")).unwrap();
+        let wait = d.entry(200).unwrap();
+        assert_eq!((wait.kanji[0].as_str(), wait.kana[0].as_str()), ("待つ", "まつ"));
         assert_eq!(wait.senses, ["to wait", "to await"]);
-        assert_eq!(d.lookup("行く", None).unwrap().id, 301, "the common one first");
-        assert_eq!(d.lookup("行く", Some("ゆく")).unwrap().id, 300, "the reading decides");
-        assert!(d.lookup("犬", None).is_none());
-        assert_eq!(d.entry(200), Some(wait), "an entry by its id");
-        assert_eq!(d.lookup_as("待つ", None, &["n"]).unwrap().id, 200, "nothing fits: the best there is");
+        assert!(d.entry(999).is_none());
         assert!(build(&b"{\"words\": [ {\"id\": "[..], &path, |_| {}).is_err());
     }
 }

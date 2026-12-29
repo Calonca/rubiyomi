@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use nsh_core::prelude::*;
 use rubiyomi_core::cards::CardState;
-use rubiyomi_core::finder::{Finder, ParserClient, Word, words_tag};
+use rubiyomi_core::finder::{Finder, Word, words_tag};
 use rubiyomi_core::gloss::{Gloss, Readable, add_kanji, chapter_chars, glosses, kanji_to_ask, still_unread, studied};
 use rubiyomi_core::grade::{Grader, StateMap};
 use rubiyomi_core::settings::{CustomColours, PageSettings, WordColours, WordPalette};
@@ -17,7 +17,6 @@ use rubiyomi_core::text::Chapter;
 use rubiyomi_core::theme::Color;
 
 use super::ReaderState;
-use crate::ui::snackbar;
 
 // How a character of the page is inked: its colour, and the line under it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -156,6 +155,17 @@ impl Colours {
         (offset < g.start + g.len).then_some(g)
     }
 
+    // The words that start from `lo` to `hi`, and how many of them have no known card. Particles
+    // and endings would drown the words there are to know, so they don't count.
+    pub fn counts(&self, lo: usize, hi: usize) -> (u64, u64) {
+        let from = self.words.partition_point(|w| w.start < lo);
+        let counted = self.words[from..].iter().take_while(|w| w.start <= hi).filter(|w| !w.grammar);
+        counted.fold((0, 0), |(words, unknown), w| {
+            let known = self.states.get(&w.key()).is_some_and(|s| s.is_known());
+            (words + 1, unknown + u64::from(!known))
+        })
+    }
+
     pub fn word_at(&self, offset: usize) -> Option<&Word> {
         let w = &self.words[self.words.partition_point(|w| w.start <= offset).checked_sub(1)?];
         (offset < w.start + w.len).then_some(w)
@@ -185,20 +195,6 @@ fn english(
     (readable, found)
 }
 
-// A chapter's words, from jpdb.io or jiten.moe when one parses, else from the finder on the
-// device; and what failed, as words found by the fallback aren't saved.
-pub fn find_words(chapter: &Chapter, finder: Option<&Finder>, parser: Option<&ParserClient>) -> (Vec<Word>, Option<String>) {
-    let failed = match parser.map(|p| (p.name(), p.chapter_words(chapter))) {
-        Some((_, Ok(words))) => return (words, None),
-        Some((name, Err(e))) => {
-            log::warn!("{name} couldn't parse the chapter: {e}");
-            Some(format!("{name} couldn't find the words ({e})"))
-        }
-        None => None,
-    };
-    (finder.map(|f| f.chapter_words(chapter)).unwrap_or_default(), failed)
-}
-
 #[derive(Clone)]
 pub struct Words {
     pub colours: Signal<Option<Rc<Colours>>>,
@@ -207,7 +203,6 @@ pub struct Words {
     pub looking: Rc<Cell<u64>>,
     pub grading: Rc<Cell<bool>>,
     prefetched: Rc<RefCell<HashSet<usize>>>,
-    told_failed: Rc<Cell<bool>>,
     // Where the words shown in English that were tapped back to Japanese start.
     pub revealed: Signal<HashSet<usize>>,
 }
@@ -220,13 +215,10 @@ impl Words {
             looking: Rc::default(),
             grading: Rc::default(),
             prefetched: Rc::default(),
-            told_failed: Rc::default(),
             revealed: signal_with(HashSet::new(), SignalEquals::Never),
         }
     }
 }
-
-type Found = (Colours, Option<String>);
 
 // What asking for fresh states needs; `chapter` only when words are shown in English.
 struct Fresh {
@@ -284,20 +276,19 @@ impl ReaderState {
         let index = self.index.get();
         let chapter = self.chapter.get();
         let finder = self.shared.finder.get().ok();
-        let (grader, parser) = (self.shared.grader.get(), self.shared.parser.get());
-        // Words found by jpdb.io are wanted for looking up too, and any for their furigana, so
-        // they're found without a grader.
-        if grader.is_none() && parser.is_none() && !for_furigana && !crate::hooks::fake_states_on() {
+        let grader = self.shared.grader.get();
+        // The words are wanted for their furigana too, so they're found without a grader.
+        if grader.is_none() && !for_furigana && !crate::hooks::fake_states_on() {
             if self.words.colours.get_untracked().is_some() {
                 self.words.colours.set(None);
             }
             return;
         }
-        let tag = self.words_tag_for(parser.as_deref());
+        let tag = self.words_tag();
         let known = self.words.colours.get_untracked().filter(|c| c.index == index && c.tag == tag).map(|c| c.words.clone());
         // Read here only when nothing could find the words, so the check is the read.
         let mut on_disk = None;
-        if known.is_none() && finder.is_none() && parser.is_none() {
+        if known.is_none() && finder.is_none() {
             on_disk = tag.as_ref().and_then(|t| self.shared.library.cached_words(&self.meta.id, index, t));
             if on_disk.is_none() {
                 return;
@@ -309,18 +300,16 @@ impl ReaderState {
         let chapter = known.is_none().then(|| chapter.clone());
         let (library, id) = (self.shared.library.clone(), self.meta.id.clone());
         let (state, saving) = (self.clone(), tag.clone());
-        let (grader_then, parser_then, finder_then) = (grader.clone(), parser.clone(), finder.clone());
+        let (grader_then, finder_then) = (grader.clone(), finder.clone());
         spawn(async move {
-            let found = blocking(move || -> Found {
-                let mut failed = None;
+            let found = blocking(move || {
                 let words =
                     known.or_else(|| on_disk.or_else(|| saving.as_ref().and_then(|t| library.cached_words(&id, index, t))).map(Arc::new));
                 let words = words.unwrap_or_else(|| {
-                    let Some(chapter) = &chapter else { return Arc::default() };
-                    let (words, why) = find_words(chapter, finder_then.as_deref(), parser_then.as_deref());
-                    match (&why, &saving) {
-                        (None, Some(t)) => library.cache_words(&id, index, t, &words),
-                        _ => failed = why,
+                    let (Some(chapter), Some(finder)) = (&chapter, &finder_then) else { return Arc::default() };
+                    let words = finder.chapter_words(chapter);
+                    if let Some(t) = &saving {
+                        library.cache_words(&id, index, t, &words);
                     }
                     Arc::new(words)
                 });
@@ -333,33 +322,24 @@ impl ReaderState {
                 } else {
                     Default::default()
                 };
-                (Colours::new(index, saving, words, states).with_glosses(glosses), failed)
+                Colours::new(index, saving, words, states).with_glosses(glosses)
             })
             .await;
-            let Ok((colours, failed)) = found else { return };
+            let Ok(colours) = found else { return };
             if state.words.colouring.get() != job {
                 return;
-            }
-            if let Some(e) = failed
-                && !state.words.told_failed.replace(true)
-            {
-                snackbar(format!("{e}, so this device did. See Settings → Parsing."));
             }
             let words = colours.words.clone();
             state.words.colours.set(Some(Rc::new(colours)));
             let fresh = Fresh { job, index, words, grader, chapter: for_english.then_some(for_fresh), finder: finder.clone() };
             state.ask_fresh(fresh);
-            state.prefetch(index + 1, finder, parser);
+            state.prefetch(index + 1, finder);
         });
     }
 
-    // What the words of a chapter are cached under: the parser's tag when one parses, else the
-    // finder's.
-    fn words_tag_for(&self, parser: Option<&ParserClient>) -> Option<String> {
-        match parser {
-            Some(p) => Some(p.words_tag()),
-            None => self.shared.dicts.installed().map(|v| words_tag(&v)),
-        }
+    // What the words of a chapter are cached under.
+    fn words_tag(&self) -> Option<String> {
+        self.shared.dicts.installed().map(|v| words_tag(&v))
     }
 
     // The saved states show at once; fresh ones follow when the reviews service answers.
@@ -396,25 +376,19 @@ impl ReaderState {
     }
 
     // Finds and saves the next chapter's words while this one is read.
-    fn prefetch(&self, next: usize, finder: Option<Arc<Finder>>, parser: Option<Arc<ParserClient>>) {
+    fn prefetch(&self, next: usize, finder: Option<Arc<Finder>>) {
+        let (Some(tag), Some(finder)) = (self.words_tag(), finder) else { return };
         if next >= self.meta.chapters.len() || !self.words.prefetched.borrow_mut().insert(next) {
             return;
         }
-        let tag = self.words_tag_for(parser.as_deref());
-        let Some(tag) = tag.filter(|_| finder.is_some() || parser.is_some()) else {
-            self.words.prefetched.borrow_mut().remove(&next);
-            return;
-        };
         let (library, id) = (self.shared.library.clone(), self.meta.id.clone());
         spawn(async move {
             let _ = blocking(move || {
                 if library.cached_words(&id, next, &tag).is_some() {
                     return;
                 }
-                if let Some(chapter) = library.chapter(&id, next)
-                    && let (words, None) = find_words(&chapter, finder.as_deref(), parser.as_deref())
-                {
-                    library.cache_words(&id, next, &tag, &words);
+                if let Some(chapter) = library.chapter(&id, next) {
+                    library.cache_words(&id, next, &tag, &finder.chapter_words(&chapter));
                 }
             })
             .await;
@@ -455,6 +429,15 @@ mod tests {
         assert_eq!(starts(&known), [3, 8], "only the word read now goes back to Japanese");
         let again = known.graded(&words[0], CardState::Due, &chapter);
         assert_eq!(starts(&again), [3, 8]);
+    }
+
+    #[test]
+    fn particles_are_not_counted_among_the_words() {
+        let words = vec![word("吾輩", 0, 2), Word { grammar: true, ..word("は", 2, 1) }, word("猫", 3, 1), word("名前", 8, 2)];
+        let states = StateMap::from([(words[0].key(), CardState::Known), (words[1].key(), CardState::Known)]);
+        let colours = Colours::new(0, None, Arc::new(words), states);
+        assert_eq!(colours.counts(0, 7), (2, 1));
+        assert_eq!(colours.counts(2, 8), (2, 2));
     }
 
     #[test]

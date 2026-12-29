@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Alessandro La Conca
 
 use nsh_core::prelude::*;
-use rubiyomi_core::settings::{Parser, ReviewSource};
+use rubiyomi_core::settings::ReviewSource;
 
 use crate::app::{Route, route, shared};
 use crate::reviews_form::ReviewsForm;
@@ -54,17 +54,6 @@ fn reviews(reviewing: Signal<bool>) -> AnyElement {
                 .text_color(move || c(scheme().on_surface)),
         )
         .child(form.view())
-        .child(dynamic(move || {
-            let name = match source.get() {
-                ReviewSource::Jpdb => "jpdb.io",
-                ReviewSource::Jiten => "jiten.moe",
-                _ => return view().into_element(),
-            };
-            ui::hint(format!(
-                "{name} will also find the words in the text, as its own reader does. You can change that in Settings \u{2192} Parsing."
-            ))
-            .into_element()
-        }))
         .child(
             view()
                 .pt_6()
@@ -76,11 +65,6 @@ fn reviews(reviewing: Signal<bool>) -> AnyElement {
                     ui::primary_button(label, move || {
                         let mut chosen = draft.get_untracked();
                         chosen.setup_done = true;
-                        match chosen.reviews {
-                            ReviewSource::Jpdb => chosen.parser = Parser::Jpdb,
-                            ReviewSource::Jiten => chosen.parser = Parser::Jiten,
-                            _ => {}
-                        }
                         crate::reviews::apply(&shared, chosen);
                         route.set(Route::Library);
                     })

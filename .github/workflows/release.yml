@@ -29,12 +29,23 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: stable
-      # They change only with xtask, the dictionary code or a dependency (lindera's IPADIC).
+      # They change only with xtask, the dictionary code or a dependency, such as the word parser.
       - id: dict
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: dist/dict
           key: dict-${{ hashFiles('xtask/**', 'crates/core/src/dict/**', 'Cargo.lock') }}
+      # The last good downloads for the word finder's dictionary, for when their server doesn't answer.
+      - if: steps.dict.outputs.cache-hit != 'true'
+        run: echo "DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+      - if: steps.dict.outputs.cache-hit != 'true'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            dist/build/words/*.gz
+            dist/build/words/*.zip
+          key: dictionary-sources-${{ env.DAY }}
+          restore-keys: dictionary-sources-
       - name: Build the bundled dictionaries
         if: steps.dict.outputs.cache-hit != 'true'
         run: cargo xtask dict

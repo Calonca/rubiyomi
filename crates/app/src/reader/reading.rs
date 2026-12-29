@@ -98,12 +98,7 @@ impl ReaderState {
         if let Some(c) = self.words.colours.get_untracked().filter(|c| c.index == index)
             && let (Some(lo), Some(hi)) = (page.glyphs.first().map(|g| g.offset), page.glyphs.last().map(|g| g.offset))
         {
-            for w in c.words[c.words.partition_point(|w| w.start < lo)..].iter().take_while(|w| w.start <= hi) {
-                day.words += 1;
-                if !c.states.get(&w.key()).is_some_and(|s| s.is_known()) {
-                    day.unknown += 1;
-                }
-            }
+            (day.words, day.unknown) = c.counts(lo, hi);
         }
         day
     }
