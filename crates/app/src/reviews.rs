@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use rubiyomi_core::finder::ParserClient;
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::grade::anki::apps::{ANKIDROID, AnkiApp};
 use rubiyomi_core::grade::anki::connect::AnkiConnect;
@@ -17,7 +16,7 @@ use rubiyomi_core::http;
 use rubiyomi_core::jiten::JitenClient;
 use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::platform::Platform;
-use rubiyomi_core::settings::{Parser, ReviewSource, Settings};
+use rubiyomi_core::settings::{ReviewSource, Settings};
 use rubiyomi_core::wanikani::WaniKaniClient;
 
 use crate::app::Shared;
@@ -97,21 +96,6 @@ pub fn anki_backend(platform: &dyn Platform, settings: &Settings) -> Box<dyn Ank
     platform.anki_app(app).unwrap_or_else(|| Box::new(AnkiConnect::new(&settings.anki_url, &settings.anki_key, http::transport())))
 }
 
-pub fn parser_for(settings: &Settings) -> Option<Arc<ParserClient>> {
-    let client = match settings.parser {
-        Parser::Jpdb => {
-            let key = settings.jpdb_key.trim();
-            (!key.is_empty()).then(|| ParserClient::Jpdb(Arc::new(JpdbClient::new(key))))
-        }
-        Parser::Jiten => {
-            let key = settings.jiten_key.trim();
-            (!key.is_empty()).then(|| ParserClient::Jiten(Arc::new(JitenClient::new(key))))
-        }
-        Parser::Device => None,
-    };
-    client.map(Arc::new)
-}
-
 pub fn grader_for(platform: &dyn Platform, settings: &Settings) -> Option<Arc<dyn Grader>> {
     let dir = platform.data_dir();
     match settings.reviews {
@@ -154,13 +138,6 @@ pub fn apply(shared: &Shared, settings: Settings) {
     shared.reviews.restart();
 }
 
-// How the words are found changes nothing that needs a sync.
-pub fn apply_parsing(shared: &Shared, settings: Settings) {
-    keep(shared, &settings);
-    shared.parser.set(parser_for(&settings));
-    shared.settings.set(settings);
-}
-
 // Syncs when the app starts and on each restart. It is an effect of `App`'s, so a sync outlives
 // the screen that asked for it, and a new one cancels the last.
 pub fn watch(shared: &Shared) {
@@ -170,7 +147,6 @@ pub fn watch(shared: &Shared) {
         untracked(|| {
             if again {
                 let settings = shared.settings.get_untracked();
-                shared.parser.set(parser_for(&settings));
                 shared.grader.set(grader_for(&*shared.platform, &settings));
             }
             sync(&shared);

@@ -56,7 +56,6 @@ pub mod glyph {
     pub const PAUSE: &str = "\u{e034}";
     pub const PRIVACY_TIP: &str = "\u{f0dc}";
     pub const SCHOOL: &str = "\u{e80c}";
-    pub const SEGMENT: &str = "\u{e94b}";
     pub const SETTINGS: &str = "\u{e8b8}";
     pub const TEXT_FIELDS: &str = "\u{e262}";
     #[cfg(feature = "update-check")]

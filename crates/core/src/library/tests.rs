@@ -56,3 +56,17 @@ fn a_damaged_chapter_is_extracted_again_keeping_the_place() {
     assert_eq!(lib.progress(&id).offset, 2);
     assert_eq!(lib.books().len(), 1);
 }
+
+#[test]
+fn words_found_with_another_dictionary_are_found_again() {
+    use crate::dict::DictVersion;
+    use crate::finder::{Word, words_tag};
+
+    let lib = Library::open(tempdir("lib-words"));
+    let id = lib.import_bytes(book()).unwrap().meta.id;
+    let tag = |words: &str| words_tag(&DictVersion { words: words.into(), ..DictVersion::default() });
+    let found = vec![Word { spelling: "下人".into(), ..Word::default() }];
+    lib.cache_words(&id, 0, &tag("a"), &found);
+    assert_eq!(lib.cached_words(&id, 0, &tag("a")), Some(found));
+    assert_eq!(lib.cached_words(&id, 0, &tag("b")), None);
+}

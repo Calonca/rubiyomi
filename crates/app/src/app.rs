@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 #[cfg(feature = "dev-hooks")]
 use rubiyomi_core::cards::CardState;
 use rubiyomi_core::dict::{DictState, DictStore};
-use rubiyomi_core::finder::{Finder, ParserClient};
+use rubiyomi_core::finder::Finder;
 use rubiyomi_core::grade::Grader;
 use rubiyomi_core::history::History;
 use rubiyomi_core::library::{BookId, Library};
@@ -48,7 +48,6 @@ pub struct Shared {
     pub history: Rc<RefCell<History>>,
     pub stats: Rc<RefCell<Stats>>,
     pub grader: Signal<Option<Arc<dyn Grader>>>,
-    pub parser: Signal<Option<Arc<ParserClient>>>,
     pub reviews: Reviews,
 }
 
@@ -64,7 +63,7 @@ impl Shared {
     fn open(platform: Arc<NshPlatform>) -> Self {
         let dir = platform.data_dir();
         let settings = Settings::load(&*platform);
-        let (grader, parser) = (reviews::grader_for(&*platform, &settings), reviews::parser_for(&settings));
+        let grader = reviews::grader_for(&*platform, &settings);
         let dicts = DictStore::new(&dir);
         let finder = signal_with(Err("Preparing the dictionary…".to_owned()), SignalEquals::Never);
         spawn_finder(platform.clone(), dicts.clone(), finder);
@@ -77,7 +76,6 @@ impl Shared {
             history: Rc::new(RefCell::new(History::load(&dir))),
             stats: Rc::new(RefCell::new(Stats::load(&dir))),
             grader: signal_with(grader, SignalEquals::Never),
-            parser: signal_with(parser, SignalEquals::Never),
             settings: signal(settings),
             reviews: Reviews::new(),
             platform,

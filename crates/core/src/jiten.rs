@@ -13,7 +13,7 @@ const BASE: &str = "https://api.jiten.moe/api/";
 
 // jiten.moe's word ids are JMdict's.
 pub fn vocabulary_url(word: &crate::finder::Word) -> Option<String> {
-    Some(format!("https://jiten.moe/vocabulary/{}/{}", word.jmdict_id?, word.reading_index.unwrap_or_default()))
+    Some(format!("https://jiten.moe/vocabulary/{}/0", word.jmdict_id?))
 }
 
 const MINIMUM_GAP: Duration = Duration::from_millis(100);
@@ -81,43 +81,6 @@ fn ruby_reading(text: &str) -> &str {
     inner.filter(|r| !r.is_empty()).unwrap_or(text)
 }
 
-// The rubies of a reading such as "吾輩[わが]は猫[いはねこ]である", at chars into the text
-// without the brackets: the kanji run before each bracketed reading.
-fn ruby(text: &str) -> Vec<crate::text::Ruby> {
-    let mut out = Vec::new();
-    let mut at = 0u32;
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        at += rest[..open].chars().count() as u32;
-        let Some(close) = rest[open..].find(']').map(|c| open + c) else { break };
-        let reading = &rest[open + 1..close];
-        let len = rest[..open].chars().rev().take_while(|c| !is_kana(*c)).count() as u32;
-        if len > 0 && !reading.is_empty() {
-            out.push(crate::text::Ruby { start: at - len, len, text: reading.to_owned() });
-        }
-        rest = &rest[close + 1..];
-    }
-    out
-}
-
-// A word's meanings: the flattening of its meanings chunks.
-fn meanings(v: &Value) -> Vec<String> {
-    v.get("meaningsChunks")
-        .and_then(Value::as_array)
-        .map(|l| {
-            l.iter()
-                .filter_map(Value::as_array)
-                .map(|chunk| chunk.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("; "))
-                .filter(|m| !m.is_empty())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn is_kana(c: char) -> bool {
-    matches!(c, '\u{3041}'..='\u{3096}' | '\u{30A1}'..='\u{30FA}' | 'ゝ' | 'ゞ' | 'ー')
-}
-
 impl JitenClient {
     pub fn new(key: &str) -> Self {
         Self::with_transport(key, http::transport())
@@ -179,134 +142,23 @@ impl JitenClient {
         self.post("reader/ping", json!({})).map(|_| ())
     }
 
-    // Words found in a text, with their dictionary form when jiten.moe knows it. Splits as the
-    // text has it; a gap (punctuation, what isn't a word) carries no word id.
+    // Words found in a text, with their ids, as the text has them. A gap (punctuation, what isn't a
+    // word) has no word id.
     pub fn parse(&self, text: &str) -> Result<Vec<Parsed>, JitenError> {
-        let mut found = self.parse_words(&[text.to_owned()])?;
-        let words = found.pop().unwrap_or_default();
-        Ok(words
+        let json = self.post("reader/parse", json!({ "text": [text] }))?;
+        let number = |t: &Value, key: &str| t.get(key).and_then(Value::as_u64);
+        let tokens = json.pointer("/tokens/0").and_then(Value::as_array);
+        Ok(tokens
             .into_iter()
-            .map(|w| Parsed {
-                word_id: w.jmdict_id.unwrap_or_default(),
-                text: w.spelling,
-                reading_index: w.reading_index.unwrap_or_default(),
+            .flatten()
+            .filter_map(|t| {
+                Some(Parsed {
+                    word_id: number(t, "wordId")? as u32,
+                    text: text.chars().skip(number(t, "start")? as usize).take(number(t, "length")? as usize).collect(),
+                    reading_index: number(t, "readingIndex")? as u32,
+                })
             })
             .collect())
-    }
-
-    // The words of each text as jiten.moe finds them, at char offsets into it, with their
-    // readings and meanings: the reader's words when jiten.moe does the parsing. The answer
-    // carries the dictionary form, reading, meanings and parts of speech of each, and the
-    // user's state for it.
-    pub fn parse_words(&self, texts: &[String]) -> Result<Vec<Vec<crate::finder::Word>>, JitenError> {
-        if texts.is_empty() {
-            return Ok(Vec::new());
-        }
-        let json = self.post("reader/parse", json!({ "text": texts }))?;
-        let vocabulary = json.get("vocabulary").and_then(Value::as_array).cloned().unwrap_or_default();
-        let per_text = json.get("tokens").and_then(Value::as_array).cloned().unwrap_or_default();
-        Ok(per_text
-            .iter()
-            .enumerate()
-            .map(|(i, tokens)| {
-                let mut words: Vec<crate::finder::Word> = tokens
-                    .as_array()
-                    .map(|l| l.iter().collect::<Vec<_>>())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter_map(|t| {
-                        let len = t.get("length").and_then(Value::as_u64)? as usize;
-                        if len == 0 {
-                            return None;
-                        }
-                        let start = t.get("start").and_then(Value::as_u64)? as usize;
-                        let word_id = t.get("wordId").and_then(Value::as_u64)? as u32;
-                        let reading_index = t.get("readingIndex").and_then(Value::as_u64)? as u32;
-                        // The token's text as the text has it, for the split to cover it.
-                        let spelling: String = texts[i].chars().skip(start).take(len).collect();
-                        let v = vocabulary.iter().find(|v| {
-                            v.get("wordId").and_then(Value::as_u64) == Some(word_id as u64)
-                                && v.get("readingIndex").and_then(Value::as_u64) == Some(reading_index as u64)
-                        });
-                        Some(crate::finder::Word {
-                            start,
-                            len,
-                            spelling,
-                            reading: v
-                                .and_then(|v| v.get("reading"))
-                                .and_then(Value::as_str)
-                                .map(ruby_reading)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            meanings: v.map(meanings).unwrap_or_default(),
-                            pos: v
-                                .and_then(|v| v.get("partsOfSpeech"))
-                                .and_then(Value::as_array)
-                                .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
-                                .unwrap_or_default(),
-                            jmdict_id: (word_id != 0).then_some(word_id),
-                            reading_index: (word_id != 0).then_some(reading_index),
-                            ruby: v.and_then(|v| v.get("reading")).and_then(Value::as_str).map(ruby).unwrap_or_default(),
-                            name: false,
-                        })
-                    })
-                    .collect();
-                words.sort_by_key(|w| w.start);
-                words
-            })
-            .collect())
-    }
-
-    // A chapter's words at chapter offsets, its blocks sent a few thousand chars at a time
-    // (jiten.moe takes 81000 chars a call; smaller batches keep a retry cheap).
-    pub fn chapter_words(&self, chapter: &crate::text::Chapter) -> Result<Vec<crate::finder::Word>, JitenError> {
-        const BATCH: usize = 20000;
-        let mut all = Vec::new();
-        let (mut batch, mut size) = (Vec::new(), 0);
-        let mut start = 0;
-        for b in &chapter.blocks {
-            if let Some(t) = b.as_text().filter(|t| !t.text.trim().is_empty()) {
-                let chars = t.text.chars().count();
-                if size + chars > BATCH {
-                    self.words_of(&std::mem::take(&mut batch), &mut all)?;
-                    size = 0;
-                }
-                batch.push((t.text.clone(), start));
-                size += chars;
-            }
-            start += b.char_len();
-        }
-        self.words_of(&batch, &mut all)?;
-        Ok(all)
-    }
-
-    // A block longer than jiten.moe takes goes again in halves.
-    fn words_of(&self, texts: &[(String, usize)], all: &mut Vec<crate::finder::Word>) -> Result<(), JitenError> {
-        let plain: Vec<String> = texts.iter().map(|(t, _)| t.clone()).collect();
-        match self.parse_words(&plain) {
-            Ok(found) => {
-                for (words, (_, at)) in found.into_iter().zip(texts) {
-                    all.extend(words.into_iter().map(|mut w| {
-                        w.start += at;
-                        w
-                    }));
-                }
-                Ok(())
-            }
-            Err(JitenError::Api(message)) if message.contains("too long") => {
-                let (first, second) = match texts {
-                    [(text, at)] if text.chars().count() > 1 => split_text(text, *at),
-                    [_] => return Err(JitenError::Api(message)),
-                    _ => {
-                        let (a, b) = texts.split_at(texts.len() / 2);
-                        (a.to_vec(), b.to_vec())
-                    }
-                };
-                self.words_of(&first, all)?;
-                self.words_of(&second, all)
-            }
-            Err(e) => Err(e),
-        }
     }
 
     // Every card of the user, with its state.
@@ -457,74 +309,22 @@ fn api_error(status: u16, body: &str) -> JitenError {
     JitenError::Api(message.to_owned())
 }
 
-type Located = Vec<(String, usize)>;
-
-// Two parts at the sentence end nearest the middle, so no word is cut when there is one.
-fn split_text(text: &str, at: usize) -> (Located, Located) {
-    let chars: Vec<char> = text.chars().collect();
-    let middle = chars.len() / 2;
-    let cut = (1..chars.len())
-        .filter(|&i| matches!(chars[i - 1], '。' | '！' | '？' | '!' | '?' | '\n'))
-        .min_by_key(|&i| i.abs_diff(middle))
-        .unwrap_or(middle);
-    let part = |c: &[char]| c.iter().collect::<String>();
-    (vec![(part(&chars[..cut]), at)], vec![(part(&chars[cut..]), at + cut)])
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::http::{Mock, Response};
 
     #[test]
-    fn parsed_words_sit_at_char_offsets_with_their_forms() {
-        // 吾輩は猫である (Natsume Soseki, Aozora Bunko), as jiten.moe's reader answers it.
-        let mock = Mock::new(|r| {
-            assert!(r.url.ends_with("reader/parse"));
-            let body: Value = serde_json::from_str(&r.body).unwrap();
-            assert_eq!(body["text"], json!(["吾輩は猫である。"]));
-            Ok(Response::ok(
-                json!({
-                    "tokens": [
-                        [
-                            { "wordId": 100, "readingIndex": 0, "start": 0, "end": 2, "length": 2, "conjugations": [] },
-                            { "wordId": 200, "readingIndex": 0, "start": 2, "end": 3, "length": 1, "conjugations": [] },
-                            { "wordId": 300, "readingIndex": 0, "start": 3, "end": 4, "length": 1, "conjugations": [] },
-                            { "wordId": 400, "readingIndex": 0, "start": 4, "end": 7, "length": 3, "conjugations": [] },
-                            { "wordId": 0, "readingIndex": 0, "start": 7, "end": 8, "length": 1, "conjugations": [] },
-                        ],
-                    ],
-                    "vocabulary": [
-                        { "wordId": 100, "readingIndex": 0, "spelling": "吾輩", "reading": "吾輩[わがはい]", "partsOfSpeech": ["pronoun"], "meaningsChunks": [["I"], ["we"]], "knownState": [2] },
-                        { "wordId": 300, "readingIndex": 0, "spelling": "猫", "reading": "猫[ねこ]", "partsOfSpeech": ["noun"], "meaningsChunks": [["cat"]] },
-                    ],
-                })
-                .to_string(),
-            ))
+    fn parsed_words_have_their_ids_and_the_texts_own_spelling() {
+        // 吾輩は猫である (Natsume Soseki, Aozora Bunko), in the shape jiten.moe's reader answers.
+        let mock = Mock::new(|_| {
+            let token =
+                |id: u32, index: u32, start: u32, len: u32| json!({ "wordId": id, "readingIndex": index, "start": start, "length": len });
+            Ok(Response::ok(json!({ "tokens": [[token(100, 0, 0, 2), token(300, 1, 3, 1), token(0, 0, 7, 1)]] }).to_string()))
         });
-        let client = JitenClient::with_transport("key", mock.clone());
-        let words = client.parse_words(&["吾輩は猫である。".into()]).unwrap();
-        let found: Vec<(usize, usize, &str, Option<u32>)> =
-            words[0].iter().map(|w| (w.start, w.len, w.spelling.as_str(), w.jmdict_id)).collect();
-        assert_eq!(
-            found,
-            [(0, 2, "吾輩", Some(100)), (2, 1, "は", Some(200)), (3, 1, "猫", Some(300)), (4, 3, "である", Some(400)), (7, 1, "。", None)]
-        );
-        let first = &words[0][0];
-        assert_eq!(first.reading, "わがはい");
-        assert_eq!(first.meanings, ["I", "we"]);
-        assert_eq!(first.pos, ["pronoun"]);
-        assert_eq!(first.reading_index, Some(0));
-        assert_eq!(first.ruby.len(), 1);
-        assert_eq!(words[0][2].reading, "ねこ");
-        assert!(mock.requests().iter().all(|r| r.headers.contains(&("Authorization".into(), "ApiKey key".into()))));
-    }
-
-    #[test]
-    fn an_empty_answer_has_no_words() {
-        let mock = Mock::new(|_| Ok(Response::ok(json!({ "tokens": [[]], "vocabulary": [] }).to_string())));
-        let client = JitenClient::with_transport("key", mock);
-        assert!(client.parse_words(&["吾輩".into()]).unwrap()[0].is_empty());
+        let found = JitenClient::with_transport("key", mock).parse("吾輩は猫である。").unwrap();
+        let found: Vec<(u32, &str, u32)> = found.iter().map(|p| (p.word_id, p.text.as_str(), p.reading_index)).collect();
+        assert_eq!(found, [(100, "吾輩", 0), (300, "猫", 1), (0, "。", 0)]);
     }
 
     #[test]
@@ -563,8 +363,6 @@ mod tests {
         assert_eq!(ruby_reading("猫[ねこ]"), "ねこ");
         assert_eq!(ruby_reading("ねこ"), "ねこ");
         assert_eq!(ruby_reading("吾輩[わが]"), "わが");
-        let marks: Vec<(u32, u32, String)> = ruby("吾輩[わが]は猫[いはねこ]である").into_iter().map(|r| (r.start, r.len, r.text)).collect();
-        assert_eq!(marks, [(0, 2, "わが".to_owned()), (3, 1, "いはねこ".to_owned())]);
     }
 
     #[test]
@@ -598,23 +396,5 @@ mod tests {
             states,
             [(100, "猫", Some(CardState::Known)), (200, "犬", Some(CardState::Due)), (300, "鳥", Some(CardState::NeverForget))]
         );
-    }
-
-    #[test]
-    fn a_text_too_long_goes_again_in_halves() {
-        // 吾輩は猫である。名前はまだ無い。 (Natsume Soseki, Aozora Bunko)
-        let mock = Mock::new(|r| {
-            let body: Value = serde_json::from_str(&r.body).unwrap();
-            let texts: Vec<&str> = body["text"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-            if texts.concat().chars().count() > 8 {
-                return Ok(Response { status: 400, body: json!("Text is too long").to_string(), retry_after: None });
-            }
-            let tokens: Vec<Value> = texts.iter().map(|_| json!([{ "wordId": 1, "readingIndex": 0, "start": 0, "length": 1 }])).collect();
-            Ok(Response::ok(json!({ "tokens": tokens, "vocabulary": [] }).to_string()))
-        });
-        let client = JitenClient::with_transport("key", mock);
-        let mut all = Vec::new();
-        client.words_of(&[("吾輩は猫である。名前はまだ無い。".to_owned(), 10)], &mut all).unwrap();
-        assert_eq!(all.iter().map(|w| w.start).collect::<Vec<_>>(), [10, 18]);
     }
 }

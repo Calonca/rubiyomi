@@ -145,7 +145,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
     }
     Some(match name {
         "jmdict.sqlite.xz" => dict!("jmdict.sqlite.xz"),
-        "ipadic.tar.xz" => dict!("ipadic.tar.xz"),
+        "words.pack.xz" => dict!("words.pack.xz"),
         "version.json" => dict!("version.json"),
         "DATA-LICENCE.txt" => dict!("DATA-LICENCE.txt"),
         _ => return None,

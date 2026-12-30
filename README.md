@@ -81,13 +81,11 @@ Please keep it installed for two weeks, and report what breaks in the
   sentence you're reading; tap another word to move it there, or the same
   word to close it.
 - **Works offline.** The dictionary (JMdict, English) is included, and words
-  are found on the device. You can also have jpdb.io or jiten.moe split the
-  text, under Settings → Parsing.
+  are always found on the device.
 - **Pages your way.** Vertical or horizontal text, serif or sans, text size
   and line height, light, sepia, grey, dark, black and ocean themes.
-- **Furigana over every word.** Readings from the dictionary (or from jpdb.io
-  or jiten.moe when one splits the text) stand over each word's kanji, in the
-  word's colour; or keep the book's own, or hide them. Pages slide under your
+- **Furigana over every word.** Readings from the dictionary stand over each word's
+  kanji, in the word's colour; or keep the book's own, or hide them. Pages slide under your
   finger as you swipe; on a computer the arrow keys turn them.
 - **Where you are.** A tap shows how far you are in the chapter and in the
   book, and the library shows each book's cover with its progress. The app
@@ -103,7 +101,7 @@ GitHub for the latest release when they start, which you can turn off.
 ## Building
 
 ```sh
-cargo xtask dict                  # the dictionaries, into dist/dict (needs curl, tar, xz)
+cargo xtask dict                  # the dictionaries, into dist/dict (needs curl, tar, xz, unzip)
 tool/desktop.sh                   # the desktop app, target/desktop/fast/rubiyomi
 tool/android.sh                   # Rubiyomi dev, target/apk/rubiyomi-dev.apk
 ```
@@ -155,5 +153,7 @@ dictionary files. These files are the property of the
 [Electronic Dictionary Research and Development Group](https://www.edrdg.org/),
 and are used in conformance with the Group's
 [licence](https://www.edrdg.org/edrdg/licence.html). The dictionary data is
-CC BY-SA 4.0. Words are found with [lindera](https://github.com/lindera/lindera)
-and mecab-ipadic.
+CC BY-SA 4.0. Words are found with a finder of its own
+([how it works](https://github.com/Calonca/rubiyomi-core/blob/v0.1.0/docs/word-parser.md)), whose dictionary is made from
+JMdict, [SudachiDict](https://github.com/WorksApplications/SudachiDict),
+[JL](https://github.com/rampaa/JL)'s rules and counts from the Tanaka corpus.

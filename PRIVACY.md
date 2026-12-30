@@ -1,6 +1,6 @@
 # Rubiyomi privacy policy
 
-Last updated: 12 December 2026.
+Last updated: 29 December 2026.
 
 Rubiyomi collects no data. It has no account, no analytics, no ads and no
 crash reporting, and its author receives nothing from it.
@@ -43,18 +43,12 @@ on its own:
   and the words of the chapter you are reading to jpdb.io, to colour them by
   your cards, and the word and its sentence when you grade or add a card.
   jpdb.io's own privacy policy applies to what it receives.
-- **jpdb.io parsing.** If you choose jpdb.io under Settings → Parsing,
-  Rubiyomi sends your API key and the text of each chapter you open to
-  jpdb.io, once per chapter, to find its words.
 - **jiten.moe.** If you choose jiten.moe for reviews, Rubiyomi sends your API
   key to jiten.moe to download your cards, which are kept on the device to
   colour words, and the words of the chapter you are reading, to colour them
   by your cards. When you grade, add, blacklist or never-forget a word, it
   sends that word and the review, and the word's sentence when the word must
   be found in it. jiten.moe's own privacy policy applies to what it receives.
-- **jiten.moe parsing.** If you choose jiten.moe under Settings → Parsing,
-  Rubiyomi sends your API key and the text of each chapter you open to
-  jiten.moe, once per chapter, to find its words.
 - **Anki.** If you choose Anki, Rubiyomi reads and writes your cards through
   AnkiDroid, or another Anki app you choose from those Rubiyomi knows, on the
   same phone (with the permission you grant), or through AnkiConnect at the address you enter on a computer. Nothing goes to a server
@@ -69,8 +63,8 @@ on its own:
   policy applies.
 - **Links.** "Open on jpdb.io", "Open on jiten.moe", "Open on WaniKani" and other links open in your browser.
 
-The dictionary is bundled with the app, so unless you choose jpdb.io or
-jiten.moe for parsing, looking words up never uses the internet.
+The dictionary is bundled with the app, so finding words and looking them up
+never uses the internet.
 
 Settings → Privacy policy opens this page.
 

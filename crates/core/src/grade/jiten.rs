@@ -70,21 +70,12 @@ impl JitenGrader {
         let word_id = word.jmdict_id?;
         let synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
         let list = synced.get(&word_id)?;
-        // The exact reading when the parser said it, else the spelling, else the first of the entry.
-        list.iter()
-            .find(|v| word.reading_index == Some(v.reading_index))
-            .or_else(|| list.iter().find(|v| v.spelling == word.spelling))
-            .or(list.first())
-            .cloned()
+        list.iter().find(|v| v.spelling == word.spelling).or(list.first()).cloned()
     }
 
     fn ids(&self, word: &Word, sentence: &str) -> Result<Vocabulary, GradeError> {
         if let Some(v) = self.in_cards(word) {
             return Ok(v);
-        }
-        // The parser said the word's ids when it found it in the chapter.
-        if let (Some(word_id), Some(reading_index)) = (word.jmdict_id, word.reading_index) {
-            return Ok(Vocabulary { word_id, reading_index, spelling: word.spelling.clone(), reading: word.reading.clone(), state: None });
         }
         let found = self.client.parse(if sentence.is_empty() { &word.spelling } else { sentence })?;
         let by_id = word.jmdict_id.and_then(|id| found.iter().find(|p| p.word_id == id));
@@ -185,7 +176,8 @@ impl Grader for JitenGrader {
     fn refresh(&self, words: &[Word]) -> Result<(), GradeError> {
         // Every word jiten.moe could know, in a stable order so the answers line up. Asked for
         // all of them: a blacklisted or never-forget word may not be a card the sync lists.
-        let mut ids: Vec<(u32, u32)> = words.iter().filter_map(|w| Some((w.jmdict_id?, w.reading_index.unwrap_or_default()))).collect();
+        // By its main form, reading 0, as JMdict doesn't tell which of jiten.moe's readings it is.
+        let mut ids: Vec<(u32, u32)> = words.iter().filter_map(|w| Some((w.jmdict_id?, 0))).collect();
         ids.sort_unstable();
         ids.dedup();
         if ids.is_empty() {

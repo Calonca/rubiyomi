@@ -5,11 +5,15 @@ Rust reader for Japanese books, on native views through NSH: Linux (GTK 4), Wind
 ## Layout
 
 - `crates/core` — no UI, no JNI: EPUB, library store, layout, dictionaries
-  (JMdict index, unpacking), word finder (lindera), furigana, reviews (jpdb.io,
+  (JMdict index, unpacking), the word finder over `word-parser`, furigana, reviews (jpdb.io,
   jiten.moe and AnkiConnect clients, graders, card states), settings, platform
   trait, colour schemes. HTTP goes through `http::Transport`, so tests answer
   with hand-written JSON. Unit tests live next to the code; test EPUBs are
   built in code (`testing.rs`).
+- `word-parser` — finds words, readings and inflections. It lives in
+  [rubiyomi-core](https://github.com/Calonca/rubiyomi-core), whose `docs/word-parser.md` explains it, with
+  `word-parser-tools`, which builds its dictionary `words.pack`. Change them there, tag, then raise the tag in
+  `Cargo.toml` for both together. Not to be confused with the package `rubiyomi-core`, which is `crates/core` here.
 - `crates/app` — the app, on NSH (native-shell, from crates.io). Desktop
   is feature `desktop` (GTK 4 on Linux), Android a cdylib with Java glue in
   `crates/app/android/` (`Bridge`, `AnkiDroidBridge` for AnkiDroid and the
@@ -73,7 +77,7 @@ Run builds through `slotq` (`--cpus 6 --mem 6G` for the APK and the desktop buil
   the source noted.
 - Comments only for a non-obvious why. Tests only where they guard something
   real.
-- Dictionary data (JMdict, IPADIC) is never committed. JMdict: English only,
+- Dictionary data (JMdict, SudachiDict, `words.pack`) is never committed. JMdict: English only,
   credited in the app (Settings → About → Dictionary), README and
   THIRD_PARTY_NOTICES.md; the data and our index are CC BY-SA 4.0.
 - UI text is English; only book content is Japanese.

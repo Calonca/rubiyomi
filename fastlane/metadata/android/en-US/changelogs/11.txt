@@ -1,0 +1,4 @@
+• A new word finder: a tap opens the right dictionary entry far more often, above all in casual speech
+• Particles and endings can be tapped too, and the word card shows how a word is inflected
+• Readings follow the sentence
+• Words are now always found on your device: jpdb.io and jiten.moe no longer split the text. Their cards still colour the words, and grading works as before

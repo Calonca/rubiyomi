@@ -9,10 +9,8 @@ publish.workspace = true
 
 [dependencies]
 rubiyomi-core.workspace = true
+word-parser-tools.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
-# Only here to put lindera-ipadic in the workspace for `cargo build -p`.
-lindera-ipadic = "6.2"
 
 [lints]
 workspace = true

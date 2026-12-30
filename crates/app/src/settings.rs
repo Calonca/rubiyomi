@@ -1,26 +1,19 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Alessandro La Conca
 
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::sync::Arc;
-
 use nsh_base::alert_dialog;
 use nsh_core::prelude::*;
 use rubiyomi_core::dict::jmdict;
-use rubiyomi_core::jiten::JitenClient;
-use rubiyomi_core::jpdb::JpdbClient;
 use rubiyomi_core::platform::Platform;
-use rubiyomi_core::settings::{Parser, ReviewSource, Settings};
+use rubiyomi_core::settings::{ReviewSource, Settings};
 
 use crate::app::{Shared, shared};
-use crate::platform::NshPlatform;
 use crate::reviews::{self, Status};
-use crate::reviews_form::{ReviewsForm, ask, jiten_key_field, jpdb_key_field};
+use crate::reviews_form::ReviewsForm;
 use crate::ui::{self, c, glyph, scheme};
 
 const PRIVACY: &str = "https://github.com/Calonca/rubiyomi/blob/main/PRIVACY.md";
-const IPADIC_NOTICE: &str = include_str!("../notices/ipadic.txt");
+const WORD_PARSER_NOTICE: &str = include_str!("../notices/word-parser.txt");
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -31,7 +24,6 @@ pub enum Page {
     Dictionary {
         from_about: bool,
     },
-    Parsing,
     Reviews,
     About,
     WordFinder,
@@ -52,7 +44,6 @@ impl Page {
             Page::Main => "Settings",
             Page::Reading => "Page",
             Page::Dictionary { .. } => "Dictionary",
-            Page::Parsing => "Parsing",
             Page::Reviews => "Reviews",
             Page::About => "About",
             Page::WordFinder => "Word finder",
@@ -86,20 +77,6 @@ fn main(to: Signal<Page>, shared: &Shared) -> AnyElement {
         .child(item(glyph::AUTO_STORIES, "Page", "Theme, text size, furigana, vertical text", to, Page::Reading))
         .child(ui::section_header("Words"))
         .child(item(glyph::DICTIONARY, "Dictionary", "JMdict, English, on this device", to, Page::Dictionary { from_about: false }))
-        .child(dynamic(move || {
-            let detail = match (
-                settings.with(|s| s.parser),
-                settings.with(|s| !s.jpdb_key.trim().is_empty()),
-                settings.with(|s| !s.jiten_key.trim().is_empty()),
-            ) {
-                (Parser::Device, _, _) => "On this device",
-                (Parser::Jpdb, true, _) => "jpdb.io",
-                (Parser::Jpdb, false, _) => "jpdb.io: needs a key, on this device until then",
-                (Parser::Jiten, _, true) => "jiten.moe",
-                (Parser::Jiten, _, false) => "jiten.moe: needs a key, on this device until then",
-            };
-            item(glyph::SEGMENT, "Parsing", detail, to, Page::Parsing).into_element()
-        }))
         .child(dynamic(move || {
             item(glyph::SCHOOL, "Reviews", reviews.summary(settings.with(|s| s.reviews)), to, Page::Reviews).into_element()
         }))
@@ -138,126 +115,6 @@ fn updates_item(to: Signal<Page>) -> Option<AnyElement> {
 #[cfg(not(feature = "update-check"))]
 fn updates_item(_: Signal<Page>) -> Option<AnyElement> {
     None
-}
-
-fn parsing(shared: &Shared) -> AnyElement {
-    let settings = shared.settings;
-    let parser = computed(move || settings.with(|s| s.parser));
-    let (chooser, section) = (shared.clone(), shared.clone());
-    view()
-        .child(ui::hint("Who finds the words in the text, and their readings and meanings when you tap one."))
-        .child(ui::segmented(
-            None,
-            &["On this device", "jpdb.io", "jiten.moe"],
-            &[Parser::Device, Parser::Jpdb, Parser::Jiten],
-            move || parser.get(),
-            move |v| {
-                let mut changed = settings.get_untracked();
-                changed.parser = v;
-                reviews::apply_parsing(&chooser, changed);
-            },
-        ))
-        .child(dynamic(move || match parser.get() {
-            Parser::Device => {
-                ui::hint("Found with lindera and the JMdict dictionary. Nothing leaves the device, and it works offline.").into_element()
-            }
-            Parser::Jpdb => keyed_parsing(&section, &JPDB),
-            Parser::Jiten => keyed_parsing(&section, &JITEN),
-        }))
-        .into_element()
-}
-
-// A service that parses with the user's key: jpdb.io or jiten.moe.
-struct KeyedParser {
-    name: &'static str,
-    reviews: ReviewSource,
-    key: fn(&Settings) -> &String,
-    set_key: fn(&mut Settings, String),
-    check: fn(&str) -> Result<(), String>,
-    field: KeyField,
-}
-
-// The key's field: the platform, the key to start with, then what typing and committing do.
-type KeyField = fn(Arc<NshPlatform>, String, Box<dyn Fn(String)>, Box<dyn Fn(String)>) -> AnyElement;
-
-const JPDB: KeyedParser = KeyedParser {
-    name: "jpdb.io",
-    reviews: ReviewSource::Jpdb,
-    key: |s| &s.jpdb_key,
-    set_key: |s, key| s.jpdb_key = key,
-    check: |key| JpdbClient::new(key).parse_words(&["日本語".to_owned()]).map(|_| ()).map_err(|e| e.to_string()),
-    field: |platform, start, typing, commit| jpdb_key_field(platform, start, typing, commit),
-};
-
-const JITEN: KeyedParser = KeyedParser {
-    name: "jiten.moe",
-    reviews: ReviewSource::Jiten,
-    key: |s| &s.jiten_key,
-    set_key: |s, key| s.jiten_key = key,
-    check: |key| JitenClient::new(key).check().map_err(|e| e.to_string()),
-    field: |platform, start, typing, commit| jiten_key_field(platform, start, typing, commit),
-};
-
-// The key is the reviews' too, which then sync with it.
-fn save_key(shared: &Shared, service: &KeyedParser, key: &str) {
-    if shared.settings.with_untracked(|s| (service.key)(s) == key) {
-        return;
-    }
-    let mut changed = shared.settings.get_untracked();
-    (service.set_key)(&mut changed, key.to_owned());
-    if changed.reviews == service.reviews {
-        reviews::apply(shared, changed);
-    } else {
-        reviews::apply_parsing(shared, changed);
-    }
-}
-
-fn keyed_parsing(shared: &Shared, service: &'static KeyedParser) -> AnyElement {
-    let name = service.name;
-    let start = shared.settings.with_untracked(|s| (service.key)(s).clone());
-    let (saved, tries) = (signal(start.trim().to_owned()), signal(0u32));
-    let answer = signal_with(None, SignalEquals::Never);
-    ask(
-        move || {
-            let key = saved.get();
-            (!key.is_empty()).then(|| (key, tries.get()))
-        },
-        move |(key, _)| {
-            let key = key.clone();
-            Box::new(move || (service.check)(&key))
-        },
-        answer,
-    );
-    // Going back from the field may not take the focus from it first.
-    let typed = Rc::new(RefCell::new(start.clone()));
-    {
-        let (shared, typed) = (shared.clone(), typed.clone());
-        cleanup(move || save_key(&shared, service, typed.borrow().trim()));
-    }
-    let commit = {
-        let shared = shared.clone();
-        move |key: String| {
-            save_key(&shared, service, &key);
-            saved.set(key);
-        }
-    };
-    view()
-        .child(ui::hint(format!(
-            "Split the way {name}'s own reader splits them. The text of each chapter is sent to {name} once, when you \
-             first open it, and its words are kept on the device. Offline, they are found on the device."
-        )))
-        .child((service.field)(shared.platform.clone(), start, Box::new(move |v| *typed.borrow_mut() = v), Box::new(commit)))
-        .child(dynamic(move || {
-            if saved.with(|k| k.is_empty()) {
-                return ui::hint("Until there's a key, the words are found on the device.").into_element();
-            }
-            match answer.get() {
-                None => ui::hint(format!("Asking {name}\u{2026}")).into_element(),
-                Some(Ok(())) => ui::hint(format!("{name} takes the key.")).into_element(),
-                Some(Err(e)) => ui::retry(format!("{e}. Until it's fixed, the words are found on the device."), tries),
-            }
-        }))
-        .into_element()
 }
 
 fn complete(draft: &Settings) -> bool {
@@ -364,7 +221,9 @@ fn reviews_page(shared: &Shared) -> AnyElement {
 
 fn dictionary(shared: &Shared) -> AnyElement {
     let installed = match shared.dicts.installed() {
-        Some(d) => format!("Installed: JMdict of {}, jmdict-simplified {}; mecab-ipadic {}.", d.jmdict_date, d.jmdict, d.ipadic),
+        Some(d) => {
+            format!("Installed: JMdict of {}, jmdict-simplified {}; the word finder's dictionary {}.", d.jmdict_date, d.jmdict, d.words)
+        }
         None => "Not installed yet.".to_owned(),
     };
     view()
@@ -391,16 +250,21 @@ fn about(to: Signal<Page>, shared: &Shared) -> AnyElement {
             || {},
         ))
         .child(item(glyph::DICTIONARY, "Dictionary", version, to, Page::Dictionary { from_about: true }))
-        .child(item(glyph::DESCRIPTION, "Word finder", "lindera and mecab-ipadic \u{b7} notice", to, Page::WordFinder))
+        .child(item(glyph::DESCRIPTION, "Word finder", "SudachiDict, JL, Tanaka corpus \u{b7} notices", to, Page::WordFinder))
         .into_element()
+}
+
+fn notice(body: &'static str) -> impl IntoElement {
+    view().px_4().py_2().child(text(body).text_size(px(11.0)).text_color(move || c(scheme().on_surface_variant)))
 }
 
 fn word_finder() -> AnyElement {
     view()
         .child(ui::prose(
-            "Rubiyomi finds the words in a sentence with lindera (MIT) and the mecab-ipadic dictionary, whose notice follows.",
+            "The word finder is Rubiyomi's own. Its dictionary is made from JMdict, SudachiDict, the rules for inflected \
+             words of JL and Nazeka, and counts from the Tanaka corpus, whose notices follow.",
         ))
-        .child(view().px_4().py_2().child(text(IPADIC_NOTICE).text_size(px(11.0)).text_color(move || c(scheme().on_surface_variant))))
+        .child(notice(WORD_PARSER_NOTICE))
         .into_element()
 }
 
@@ -428,7 +292,6 @@ pub fn screen() -> impl IntoElement {
                 to.set(Page::WordColours { from_page: true })
             }),
             Page::Dictionary { .. } => dictionary(&shared),
-            Page::Parsing => parsing(&shared),
             Page::Reviews => reviews_page(&shared),
             Page::About => about(to, &shared),
             Page::WordFinder => word_finder(),
@@ -450,13 +313,12 @@ pub fn screen() -> impl IntoElement {
         .child(scroll().flex_1().child(body))
 }
 
-// A debug hook for the headless runs: `RUBIYOMI_SETTINGS_PAGE=page|dictionary|parsing|reviews|about|finder|colours|custom|updates`.
+// A debug hook for the headless runs: `RUBIYOMI_SETTINGS_PAGE=page|dictionary|reviews|about|finder|colours|custom|updates`.
 #[cfg(feature = "dev-hooks")]
 fn debug_page(name: &str) -> Option<Page> {
     Some(match name {
         "page" => Page::Reading,
         "dictionary" => Page::Dictionary { from_about: false },
-        "parsing" => Page::Parsing,
         "reviews" => Page::Reviews,
         "about" => Page::About,
         "finder" => Page::WordFinder,

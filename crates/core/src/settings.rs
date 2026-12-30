@@ -30,16 +30,6 @@ pub enum ReviewSource {
     Jiten,
 }
 
-// Who finds the words in the text: the dictionaries on the device, jpdb.io, or jiten.moe.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Parser {
-    #[default]
-    Device,
-    Jpdb,
-    Jiten,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -55,7 +45,6 @@ pub struct Settings {
     #[serde(skip)]
     pub anki_key: String,
     pub anki: AnkiMapping,
-    pub parser: Parser,
     #[serde(skip)]
     pub wanikani_token: String,
 }

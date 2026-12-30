@@ -33,7 +33,7 @@ fi
 
 app="$work/AppDir"
 install -m 755 "$binary" "$app/usr/bin/rubiyomi"
-cp dist/dict/jmdict.sqlite.xz dist/dict/ipadic.tar.xz dist/dict/version.json dist/dict/DATA-LICENCE.txt "$app/usr/share/rubiyomi/dict/"
+cp dist/dict/jmdict.sqlite.xz dist/dict/words.pack.xz dist/dict/version.json dist/dict/DATA-LICENCE.txt "$app/usr/share/rubiyomi/dict/"
 cp packaging/linux/dev.calonca.rubiyomi.desktop "$app/"
 cp art/icon-512.png "$app/dev.calonca.rubiyomi.png"
 # The binary finds the dictionaries beside itself, in ../share/rubiyomi/dict.

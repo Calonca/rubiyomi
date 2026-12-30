@@ -30,90 +30,94 @@ its checksum, in `xtask/src/main.rs` and moved to the newest one before each
 Rubiyomi release; the data is fetched at build time and never committed. In
 the app: Settings → About → Dictionary.
 
-## IPADIC (word finder data, bundled)
+## The word finder's dictionary (bundled)
 
-The word finder uses mecab-ipadic, compiled by lindera (MIT). Its notice,
-also shown in the app under Settings → About → Word finder:
+`words.pack`, built by `cargo xtask dict` and never committed, holds JMdict
+(from the EDRDG's own `JMdict_e` file of the day it is built, CC BY-SA 4.0, as
+above), and what the notices below name. They are also shown in the app under
+Settings → About → Word finder. The rules, with their
+licence, and how it all fits are in the parser's repository,
+https://github.com/Calonca/rubiyomi-core (`crates/word-parser/rules`,
+`docs/word-parser.md`).
 
 ```
-===========================================================================
-Lindera Morphological Analyzer
-===========================================================================
+==============================================================================
+SudachiDict (words, readings and connection costs of the word finder)
+==============================================================================
 
-This software includes a binary and/or source version of data from
+https://github.com/WorksApplications/SudachiDict, small, version 20261015, by Works
+Applications Co., Ltd.
+Apache License, Version 2.0
 
-  mecab-ipadic-2.7.0-20070801
+Changes: words.pack holds its small lexicon and connection costs in a
+form of our own. Classical inflections were left out, near-equal rows and columns of the
+costs were merged and the costs rounded. The rules for unknown words in
+the word finder use ids and costs of unk.def of sudachi.rs
+(https://github.com/WorksApplications/sudachi.rs, Apache License, Version 2.0).
 
-which can be obtained from
+Its own notice:
 
-  http://jaist.dl.sourceforge.net/project/mecab/mecab-ipadic/2.7.0-20070801/mecab-ipadic-2.7.0-20070801.tar.gz
+LEGAL NOTICE INFORMATION
+========================
 
-===========================================================================
-mecab-ipadic-2.7.0-20070801 Notice
-===========================================================================
+- All the files in this distribution are covered under the Apache License
+version 2.0. (see the file LICENSE-2.0.txt)
 
-Nara Institute of Science and Technology (NAIST),
-the copyright holders, disclaims all warranties with regard to this
-software, including all implied warranties of merchantability and
-fitness, in no event shall NAIST be liable for
-any special, indirect or consequential damages or any damages
-whatsoever resulting from loss of use, data or profits, whether in an
-action of contract, negligence or other tortuous action, arising out
-of or in connection with the use or performance of this software.
 
-A large portion of the dictionary entries
-originate from ICOT Free Software.  The following conditions for ICOT
-Free Software applies to the current dictionary as well.
+- src/main/text/small_lex.csv contains a part
+  of UniDic (https://unidic.ninjal.ac.jp/).
+- src/main/text/matrix.def.zip is a part of UniDic.
 
-Each User may also freely distribute the Program, whether in its
-original form or modified, to any third party or parties, PROVIDED
-that the provisions of Section 3 ("NO WARRANTY") will ALWAYS appear
-on, or be attached to, the Program, which is distributed substantially
-in the same form as set out herein and that such intended
-distribution, if actually made, will neither violate or otherwise
-contravene any of the laws and regulations of the countries having
-jurisdiction over the User or the intended distribution itself.
+Copyright (c) 2011-2013, The UniDic Consortium
+All rights reserved.
 
-NO WARRANTY
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
 
-The program was produced on an experimental basis in the course of the
-research and development conducted during the project and is provided
-to users as so produced on an experimental basis.  Accordingly, the
-program is provided without any warranty whatsoever, whether express,
-implied, statutory or otherwise.  The term "warranty" used herein
-includes, but is not limited to, any warranty of the quality,
-performance, merchantability and fitness for a particular purpose of
-the program and the nonexistence of any infringement or violation of
-any right of any third party.
+ * Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
 
-Each user of the program will agree and understand, and be deemed to
-have agreed and understood, that there is no warranty whatsoever for
-the program and, accordingly, the entire risk arising from or
-otherwise connected with the program is assumed by the user.
+ * Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the
+   distribution.
 
-Therefore, neither ICOT, the copyright holder, or any other
-organization that participated in or was otherwise related to the
-development of the program and their respective officials, directors,
-officers and other employees shall be held liable for any and all
-damages, including, without limitation, general, special, incidental
-and consequential damages, arising out of or otherwise in connection
-with the use or inability to use the program or any product, material
-or result produced or otherwise obtained by using the program,
-regardless of whether they have been advised of, or otherwise had
-knowledge of, the possibility of such damages at any time during the
-project or thereafter.  Each user will be deemed to have agreed to the
-foregoing by his or her commencement of use of the program.  The term
-"use" as used herein includes, but is not limited to, the use,
-modification, copying and distribution of the program and the
-production of secondary products from the program.
+ * Neither the name of the UniDic Consortium nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
 
-In the case where the program, whether in its original form or
-modified, was distributed or delivered to or received by a user from
-any person, organization or entity other than ICOT, unless it makes or
-grants independently of ICOT any specific warranty to the user in
-writing, such person, organization or entity, will also be exempted
-from and not be held liable to the user for any such damages as noted
-above as far as the program is concerned.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+==============================================================================
+JL and Nazeka (rules that take inflected words back to their dictionary form)
+==============================================================================
+
+https://github.com/rampaa/JL, commit 66c3431fe0241b759c2e2e42395450995a5efb7a
+Based on the rules of Nazeka, https://github.com/wareya/nazeka, Copyright 2017-2019 wareya
+Apache License, Version 2.0, both
+
+Changes: the rules are JL's, unchanged; they are written into words.pack in another form.
+The code that applies them was written for this project.
+
+==============================================================================
+Tanaka corpus (how often words are used)
+==============================================================================
+
+https://www.edrdg.org/wiki/index.php/Tanaka_Corpus, kept by the Tatoeba project
+Creative Commons Attribution 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
+
+Changes: only counts of its words are in words.pack, none of its sentences.
 ```
 
 ## Material Symbols (icons)

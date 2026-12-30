@@ -67,11 +67,10 @@ pub struct Popup {
 }
 
 // What the card shows for the word at `local` in a block's text: the word, or why there is none.
-pub fn lookup(finder: &Result<Arc<Finder>, String>, parsed: Option<Word>, text: &str, local: usize) -> Option<Content> {
-    match (parsed, finder) {
-        (Some(word), _) => Some(Content::Word(word)),
-        (None, Ok(finder)) => finder.word_at(text, local).map(Content::Word),
-        (None, Err(note)) => Some(Content::Message(note.clone())),
+pub fn lookup(finder: &Result<Arc<Finder>, String>, text: &str, local: usize) -> Option<Content> {
+    match finder {
+        Ok(finder) => finder.word_at(text, local).map(Content::Word),
+        Err(note) => Some(Content::Message(note.clone())),
     }
 }
 
@@ -350,19 +349,13 @@ impl ReaderState {
         let block_start = chapter.block_start(block);
         let local = offset.saturating_sub(block_start);
         let index = self.index.get_untracked();
-        let parsed = self.shared.parser.get_untracked().and_then(|p| {
-            let tag = p.words_tag();
-            let colours = self.words.colours.get_untracked().filter(|c| c.index == index && c.tag.as_deref() == Some(tag.as_str()))?;
-            let w = colours.word_at(offset).filter(|w| w.start >= block_start)?;
-            Some(Word { start: w.start - block_start, ..w.clone() })
-        });
         let (finder, grader, text) = (self.shared.finder.get_untracked(), self.shared.grader.get_untracked(), text.text.clone());
         let job = self.words.looking.get() + 1;
         self.words.looking.set(job);
         let state = self.clone();
         self.spawn_here(async move {
             let found = blocking(move || {
-                let content = lookup(&finder, parsed, &text, local);
+                let content = lookup(&finder, &text, local);
                 let card = match (&content, &grader) {
                     (Some(Content::Word(w)), Some(g)) => g.states(std::slice::from_ref(w)).get(&w.key()).copied(),
                     _ => None,
@@ -723,6 +716,10 @@ fn card_content(state: &ReaderState, popup: &Popup, s: Scheme, grader: Option<Ar
         }
         card = card.child(chips);
     }
+    if !options && !word.inflection.is_empty() {
+        let chain = word.inflection.join(" \u{203a} ");
+        card = card.child(text(chain).text_size(px(12.0)).pt_1().text_color(c(s.on_surface_variant)));
+    }
     if popup.busy {
         card = card.child(view().w_full().h(px(2.0)).my_2().bg(c(s.primary)));
     }
@@ -851,13 +848,7 @@ mod tests {
     #[test]
     fn popup_when_finder_is_not_ready() {
         let waiting = Err("Preparing the dictionary…".to_owned());
-        assert_eq!(lookup(&waiting, None, TEXT, 2), Some(Content::Message("Preparing the dictionary…".to_owned())));
-    }
-
-    #[test]
-    fn a_word_parsed_elsewhere_needs_no_finder() {
-        let word = Word { spelling: "猫".to_owned(), ..Word::default() };
-        assert_eq!(lookup(&Err("x".to_owned()), Some(word.clone()), TEXT, 3), Some(Content::Word(word)));
+        assert_eq!(lookup(&waiting, TEXT, 2), Some(Content::Message("Preparing the dictionary…".to_owned())));
     }
 
     #[test]
